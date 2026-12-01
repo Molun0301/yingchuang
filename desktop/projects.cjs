@@ -59,7 +59,7 @@ class Projects {
     const art = { ...widget.art, face:face.index, weight:face.range ? face.weight : null, plate };
     const clockColors = widget.clockDesign && Object.fromEntries(
       ['hour','minute','second'].map(part=>[part,widget.clockDesign[part].color]));
-    return this.store.update(data=>data.styles.push({id,name:String(name).trim().slice(0,40)||'我的样式',font,color,art,
+    return this.store.update(data=>data.styles.push({id,name:name.trim()||'我的样式',font,color,art,
       ...(clockColors ? {clockColors} : {})}));
   }
 

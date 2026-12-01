@@ -123,7 +123,7 @@ export function WidgetsPanel({ palette, canSample, sampling, onPickColor, onExtr
       <details className="advanced"><summary>组件样式</summary>
         <form className="template-name" onSubmit={async e => {
           e.preventDefault(); await onSaveStyle(styleName,key,plate ?? widget.art.plate); setStyleName('');
-        }}><input aria-label="样式名称" placeholder="样式名称" value={styleName} maxLength={40} onChange={e=>setStyleName(e.target.value)}/>
+        }}><input aria-label="样式名称" placeholder="样式名称" value={styleName} onChange={e=>setStyleName(e.target.value)}/>
           <button className="icon-button" type="submit" aria-label="保存样式"><Check size={17}/></button>
         </form>
         {styles.map(style=><div className="widget-row" key={style.id}>
