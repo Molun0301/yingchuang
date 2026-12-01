@@ -8,7 +8,7 @@ const rowParts: (row:ClockRow, values:Record<string,number>)=>{w:number;parts:{f
 const samples=Object.fromEntries(Object.entries(definitions.fields).filter(([,field])=>'sample' in field).map(([key,field])=>[key,(field as {sample:number}).sample]));
 
 /** live 存在时画面来自实时渲染页：画布透明，只绘制组件与辅助线，并把取景位置同步给下方的渲染层 */
-type Props = { preview: Preview|null; project: Project; device: Device; poster: string; playing: boolean; tilt: boolean; mask: boolean;
+type Props = { gradeFilter?: string; preview: Preview|null; project: Project; device: Device; poster: string; playing: boolean; tilt: boolean; mask: boolean;
   /** 选中的组件，可多选（Shift 点选） */
   selection: WidgetKey[]; onSelect:(keys:WidgetKey[])=>void;
   /** 取景与组件位置的修改；key 相同的连续修改合成一步撤销 */
@@ -171,7 +171,7 @@ export function PreviewCanvas(props:Props) {
       if(now-lastPaint<1000/Math.max(15,project.motion.fps))return;const paintDelta=Math.min(100,now-lastPaint);lastPaint=now;
       if(node.width!==device.width)node.width=device.width;if(node.height!==device.height)node.height=device.height;
       const width=node.width,height=node.height,framing=project.framing;
-      ctx.clearRect(0,0,width,height);if(!live){ctx.fillStyle=preview.background??'#111b2b';ctx.fillRect(0,0,width,height);}
+      ctx.clearRect(0,0,width,height);if(!live){ctx.filter=current.current.gradeFilter || 'none';ctx.fillStyle=preview.background??'#111b2b';ctx.fillRect(0,0,width,height);ctx.filter='none';}
       const maximum=Math.max(1,live?.motion??1,...preview.layers.map(l=>l.motion));
       const ax=project.motion.amount*maximum,ay=ax*project.motion.vertical;
       const scale=Math.max(width*(1+2*ax)/preview.width,height*(1+2*ay)/preview.height)*framing.scale;
@@ -205,7 +205,7 @@ export function PreviewCanvas(props:Props) {
         const offset=layer.travel?.length?sample(layer.travel,elapsed.current):[0,0];
         const alpha=(layer.fade?.length?sample(layer.fade,elapsed.current)[0]/255:1)*(layer.time?weightAt(layer.time,minute):1)*at('alpha',1);
         if(alpha<=0)continue;
-        ctx.save();ctx.globalAlpha=alpha;
+        ctx.save();ctx.globalAlpha=alpha;ctx.filter=current.current.gradeFilter || 'none';
         const x=layer.x+offset[0]+at('dx',0),y=layer.y+offset[1]+at('dy',0),rotation=layer.rotation+at('rot',0);
         ctx.translate(left+(framing.flip?preview.width-x:x)*scale+motion.current.x*width*project.motion.amount*layer.motion,
           top+y*scale+motion.current.y*height*project.motion.amount*layer.motion*project.motion.vertical);

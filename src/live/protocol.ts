@@ -28,6 +28,7 @@ export type ParentMessage =
   | { type: 'properties'; properties: Record<string, unknown> }
   | { type: 'playing'; playing: boolean }
   | { type: 'audio'; left: number[]; right: number[] }
+  | { type: 'grade'; matrix: number[] | null }
   | { type: 'dpr'; dpr: number }
   /** 图层模式预览的逐层感应：倍数为 1 的图层应有的位移（场景单位，x 向右、y 向下） */
   | { type: 'parallax'; x: number; y: number }

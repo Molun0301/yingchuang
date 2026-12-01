@@ -54,6 +54,7 @@ export function Editor({ theme, state, onClose, onState, onToast }: Props) {
   const [tab, setTab] = useState<Tab>('framing'), [selection, setSelection] = useState<WidgetKey[]>([]), [layerId, setLayerId] = useState('');
   const [fonts, setFonts] = useState<FontOption[]>([]), [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const [templatePreview, setTemplatePreview] = useState<Template | null>(null), [focusFont, setFocusFont] = useState<WidgetKey | null>(null);
+  const [rawGrade, setRawGrade] = useState(false);
   const [playing, setPlaying] = useState(true), [tilt, setTilt] = useState(false), [mask, setMask] = useState(() => localStorage.getItem('yingchuang-camera-mask') !== 'false');
   const [minute, setMinute] = useState<number | null>(null), [timeNotice, setTimeNotice] = useState(false);
   const [task, setTask] = useState<{ at: number; revision: number } | null>(null), [starting, setStarting] = useState(false);
@@ -148,7 +149,7 @@ export function Editor({ theme, state, onClose, onState, onToast }: Props) {
           <button className="icon-button" aria-label="关闭编辑器" onClick={() => void close()}><X size={19}/></button></div></header>
       <div className="editor-body"><div className="preview-panel">
         <div className="preview-glow" style={{ backgroundImage: `url("${theme.preview}")` }}/>
-        <Stage theme={theme} data={data} project={shown} device={device} loadError={loadError} mode={mode} switchable={fullAvailable && nativeAvailable} liveView={liveView}
+        <Stage rawGrade={rawGrade} theme={theme} data={data} project={shown} device={device} loadError={loadError} mode={mode} switchable={fullAvailable && nativeAvailable} liveView={liveView}
           onMode={value => update(p => { p.export.mode = value; })} timeVariation={project?.export.timeVariation === true} onTimeVariation={toggleTime} preview={preview}
           pinned={pinned.length ? { count: pinned.length, property: data?.properties.find(p => p.key === pinned[0].visibleProperty)?.label || '', onRelease: releasePinned } : undefined}
           playing={playing} onPlaying={setPlaying} tilt={tilt} onTilt={setTilt} mask={mask} onMask={setMask} minute={minute} onMinute={setMinute}
@@ -158,7 +159,7 @@ export function Editor({ theme, state, onClose, onState, onToast }: Props) {
       </div><aside className="inspector">
         <Segmented className="inspector-tabs" glass={false} label="编辑分类" value={tab} onChange={setTab} options={tabs}/>
         {!project || !data ? <div className="inspector-loading">{loadError ? <TriangleAlert size={20}/> : <LoaderCircle className="spin" size={20}/>}</div> : <div className="inspector-scroll" key={tab}>
-          {tab === 'framing' && <FramingPanel project={project} update={update} templates={state.templates} onPreviewTemplate={setTemplatePreview}
+          {tab === 'framing' && <FramingPanel compare={setRawGrade} project={project} update={update} templates={state.templates} onPreviewTemplate={setTemplatePreview}
             onApplyTemplate={template => { update(p => { Object.assign(p, model.applyTemplate(p, template)); }); onToast(`已套用“${template.name}”`, 'info'); }}
             onSaveTemplate={async name => { onState(await window.yingchuang.saveTemplate(name, project)); onToast('排版模板已保存'); }}/>}
           {tab === 'widgets' && <WidgetsPanel project={project} update={update} data={data} fonts={fonts} onFonts={setFonts} rows={preview.preview?.clock?.rows || []} selection={selection} onSelect={setSelection} focusFont={focusFont} onFocused={() => setFocusFont(null)}/>}

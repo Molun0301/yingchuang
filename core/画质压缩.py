@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 import imageio_ffmpeg
+from 画面调色 import color_matrix, grade_image, video_filter
 from PIL import Image
 from 硬件编码 import encoder_args
 
@@ -95,7 +96,7 @@ def _save_image(image, path, kind, quality):
         image.save(path, format="WEBP", quality=quality, method=4)
 
 
-def _fit_images(stage, paths, crop, target, quality):
+def _fit_images(stage, paths, crop, target, quality, matrix=None):
     sizes = []
     for name in paths:
         with Image.open(stage / name) as image:
@@ -109,7 +110,7 @@ def _fit_images(stage, paths, crop, target, quality):
         shrunk = any(size[0] < w * (crop[2] - crop[0]) - .5 or size[1] < h * (crop[3] - crop[1]) - .5
                      for w, h in sizes)
     for name, original in zip(paths, sizes):
-        if crop == (0, 0, 1, 1) and original == size:
+        if matrix is None and crop == (0, 0, 1, 1) and original == size:
             continue
         with Image.open(stage / name) as source:
             kind = source.format
@@ -119,11 +120,11 @@ def _fit_images(stage, paths, crop, target, quality):
                 w, h = source.size
                 image = source.convert("RGBA").resize(size, Image.Resampling.LANCZOS,
                                                      box=(crop[0] * w, crop[1] * h, crop[2] * w, crop[3] * h))
-        _save_image(image, stage / name, kind, quality)
+        _save_image(grade_image(image,matrix) if matrix is not None else image, stage / name, kind, quality)
     return shrunk
 
 
-def _fit_video(path, info, crop, target, crf, budget, mirror=False):
+def _fit_video(path, info, crop, target, crf, budget, mirror=False, matrix=None):
     iw, ih = info["size"]
     if crop is None:
         box = (0, 0, 2, 2)
@@ -131,11 +132,12 @@ def _fit_video(path, info, crop, target, crf, budget, mirror=False):
         box = tuple(round(n * extent) for n, extent in zip(crop, (iw, ih, iw, ih)))
     a, b, c, d = box
     size, shrunk = _output_size((c - a, d - b), target, even=True)
-    if not mirror and box == (0, 0, iw, ih) and size == (iw, ih) and path.stat().st_size <= budget:
+    if matrix is None and not mirror and box == (0, 0, iw, ih) and size == (iw, ih) and path.stat().st_size <= budget:
         return False
     # 给封装预留空间，并把两秒缓冲突发计入上限，短视频也不透支份额。
     rate = int((budget - max(8192, budget * .02) - info["audio"]) * 8 / (info["duration"] + 2))
     filters = ("hflip," if mirror else "")+f"crop={c-a}:{d-b}:{a}:{b},scale={size[0]}:{size[1]}:flags=lanczos,setsar=1"
+    if matrix is not None: filters += video_filter(matrix)
     with tempfile.NamedTemporaryFile(prefix="画质压缩-", suffix=".mp4", dir=path.parent, delete=False) as stream:
         temporary = Path(stream.name)
     try:
@@ -153,6 +155,7 @@ def _fit_video(path, info, crop, target, crf, budget, mirror=False):
 
 def fit_layers(stage, layers, config, sw, sh, mirror=()) -> dict:
     """就地压缩 assets 和图层几何；统计包含 assets 内未引用的文件。"""
+    matrix = color_matrix(config.get("画面调色"))
     before = _assets_size(stage)
     density, quality, crf = QUALITY[config.get("导出画质", "standard")]
     width, height = config["预览宽度"], config["预览高度"]
@@ -187,7 +190,7 @@ def fit_layers(stage, layers, config, sw, sh, mirror=()) -> dict:
                     cropped.add(index)
         target = tuple(max(2, int(max(layers[i][key] * max([1,*[value for _,value in layers[i].get("curve",{}).get(axis,[])]])
                                      for i in members) * scale * density + .5)) for key,axis in (("w","sx"),("h","sy")))
-        if _fit_images(stage, images, crop, target, quality):
+        if _fit_images(stage, images, crop, target, quality, matrix):
             shrunk.update(members)
         jobs.extend((name, crop, target, members) for name in video_paths)
     # 图片压缩完成后再分配预算，未引用的视频也作为其他资源计入包体。
@@ -197,7 +200,7 @@ def fit_layers(stage, layers, config, sw, sh, mirror=()) -> dict:
     with ThreadPoolExecutor(max_workers=4) as pool:
         fitted = list(pool.map(lambda job: _fit_video(stage / job[0], videos[job[0]], job[1], job[2], crf,
                                                       (VIDEO_BUDGET - other) * videos[job[0]]["duration"] / duration,
-                                                      mirror=job[0] in mirror), jobs))
+                                                      mirror=job[0] in mirror, matrix=matrix), jobs))
     for (name, crop, target, members), changed in zip(jobs, fitted):
         if changed:
             shrunk.update(members)

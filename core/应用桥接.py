@@ -810,12 +810,16 @@ def export(request):
         try:
             package,report = converter.write_product(stage,payload["width"],payload["height"],layers,payload["config"],
                 request["theme"]["title"],payload["restored"],payload["notes"],payload["details"],request["theme"]["type"],
-                payload["clock"],payload.get("background","#061633"),package=writing)
+                payload["clock"],background,package=writing)
             report["未迁移及注意事项"]=list(dict.fromkeys([*report["未迁移及注意事项"],*request.get("notes",[])]))
             report.update({"目标":device,"输出尺寸":[request["device"]["width"],request["device"]["height"]],
                            "壁纸设置":project.get("properties",{}),"排版":{key:project[key] for key in ("framing","showWidgets","widgets")}})
             report["效果详情"]["导出压缩"]={**compression,"画质":payload["config"]["导出画质"]}
             atomic_json(stage/"转换报告.json",report)
+        from 画面调色 import color_matrix, grade_background
+        matrix = color_matrix(payload["config"]["画面调色"])
+        background = payload.get("background", "#061633")
+        if matrix is not None: background = grade_background(background, matrix)
             result={"path":str(output),"folder":str(folder),"size":package.stat().st_size,
                     "notes":len(report["未迁移及注意事项"]),"preview":str(folder/"preview.jpg")}
             os.replace(stage,folder)

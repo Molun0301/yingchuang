@@ -254,7 +254,7 @@ def test_multiple_videos_share_remaining_budget_by_duration(tmp_path, source_vid
     allocations = []
     encode = compression._fit_video
 
-    def record(path, info, crop, target, crf, budget, mirror=False):
+    def record(path, info, crop, target, crf, budget, mirror=False, matrix=None):
         allocations.append((info["duration"], budget))
         return encode(path, info, crop, target, crf, budget, mirror=mirror)
 
@@ -264,3 +264,21 @@ def test_multiple_videos_share_remaining_budget_by_duration(tmp_path, source_vid
     assert allocations[0][1] / allocations[1][1] == pytest.approx(allocations[0][0] / allocations[1][0])
     other = sum(p.stat().st_size for p in (stage / "assets").iterdir() if p.suffix != ".mp4")
     assert sum(budget for duration, budget in allocations) == pytest.approx(compression.VIDEO_BUDGET - other)
+
+
+def test_grading_video_and_poster_keeps_audio_and_applies_monochrome(tmp_path, source_video):
+    item = video_stage(tmp_path, source_video)
+    video = tmp_path / item["video"]
+    sound = audio_bytes(video)
+    grade = dict(preset="mono", strength=1, brightness=0, contrast=0, saturation=0, warmth=0)
+    compression.fit_layers(tmp_path, [item], config(画面调色=grade), 3840, 2160)
+    assert audio_bytes(video) == sound
+    frames = imageio_ffmpeg.read_frames(str(video))
+    try:
+        dims = next(frames)["size"]
+        frame = Image.frombytes("RGB", dims, next(frames))
+    finally:
+        frames.close()
+    for image in (frame, Image.open(tmp_path / item["asset"]).convert("RGB")):
+        pixel = image.getpixel((image.width//3,image.height//3))
+        assert max(pixel) - min(pixel) <= 3

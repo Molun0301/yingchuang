@@ -1,8 +1,9 @@
 // 编辑器左侧：模式与时段开关、手机画面（实时渲染层 + 画布）、工具条、提示。
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pause, Play, Move, MousePointer2, ScanEye, Clock3, RotateCcw, Music, Layers, Clapperboard, LoaderCircle, TriangleAlert, MonitorSmartphone, Info } from 'lucide-react';
 import type { Device, Project, SourceLayer, Theme, ThemeDetail, WidgetKey } from '../types';
 import { LiveStage, type LiveStageHandle } from '../LiveStage';
+import { gradeMatrix } from "./GradeControls";
 import { PreviewCanvas } from '../PreviewCanvas';
 import { Glass } from '../appearance';
 import { Segmented } from '../ui';
@@ -36,6 +37,7 @@ function useAudioPreview(url: string, playing: boolean, send: (left: number[], r
 const clockText = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 
 type Props = {
+  rawGrade: boolean;
   theme: Theme; data: ThemeDetail | null; project: Project | null; device: Device; loadError: string;
   mode: 'full' | 'native'; switchable: boolean; liveView: boolean; onMode: (mode: 'layers' | 'record') => void;
   timeVariation: boolean; onTimeVariation: (on: boolean) => void;
@@ -54,6 +56,12 @@ export function Stage(props: Props) {
   const live = useRef<LiveStageHandle>(null), screen = useRef<HTMLDivElement>(null), notesButton = useRef<HTMLButtonElement>(null);
   const [dpr, setDpr] = useState(0), [canvasReady, setCanvasReady] = useState(false), [loadMs, setLoadMs] = useState(0);
   const [audioUrl, setAudioUrl] = useState(''), [notesOpen, setNotesOpen] = useState(false);
+  const matrix = useMemo(() => project && !props.rawGrade ? gradeMatrix(project.grade) : null, [project?.grade, props.rawGrade]);
+  const gradeFilter = useMemo(() => {
+    if (!matrix) return undefined;
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter id="grade" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="' + matrix.join(' ') + '"/></filter></svg>';
+    return 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '#grade")';
+  }, [matrix]);
   const application = theme.type === 'application';
   // 渲染分辨率与目标机型像素对齐，打开时计算一次；之后窗口缩放不再改倍率，避免实时画面整体重载。
   useEffect(() => {
@@ -93,13 +101,15 @@ export function Stage(props: Props) {
     </div>
     <div className="preview-stage"><div className="device-frame" style={{ '--screen-ratio': device.width / device.height } as React.CSSProperties}>
       <div className="screen" ref={screen} style={{ borderRadius: `${device.cornerRadius / device.width * 100}% / ${device.cornerRadius / device.height * 100}%` }}>
+        <div style={{position:'absolute', inset:0, filter:liveView && !application ? undefined : gradeFilter}}>
         <div className={`screen-poster ${ready ? 'hidden' : ''}`} style={{ backgroundImage: `url("${theme.preview}")` }}/>
-        {liveView && data && project && !application && <LiveStage ref={live} renderer={data.live.renderer} playing={props.playing} minute={timed ? props.minute : null}
+        {liveView && data && project && !application && <LiveStage ref={live} grade={matrix} renderer={data.live.renderer} playing={props.playing} minute={timed ? props.minute : null}
           load={preview.patch && dpr ? { theme: data.live.theme, properties: project.properties, patch: preview.patch, playing: props.playing, dpr } : null}
           onReady={(info, ms) => { preview.setLiveReady(true); preview.setLiveInfo(info); preview.setBusy(false); setLoadMs(ms); }} onError={message => { preview.setBusy(false); preview.setError(message); }}
           onDiagnostic={preview.addDiagnostic}/>}
         {mode === 'full' && application && <div className="live-frame live-poster" data-live-frame="" style={{ backgroundImage: `url("${theme.preview}")` }}/>}
-        {project && <PreviewCanvas preview={preview.preview} project={project} device={device} poster="" playing={props.playing} tilt={props.tilt} mask={props.mask}
+        </div>
+        {project && <PreviewCanvas gradeFilter={gradeFilter} preview={preview.preview} project={project} device={device} poster="" playing={props.playing} tilt={props.tilt} mask={props.mask}
           selection={props.selection} onSelect={props.onSelect} onUpdate={props.onUpdate} minute={props.minute} layers={props.layers}
           live={liveView ? { ready: preview.liveReady || application, layered: mode === 'native', motion: preview.liveInfo?.maxMotion ?? 1, parallax: (x, y) => live.current?.parallax(x, y) } : undefined}
           onError={message => { preview.setBusy(false); preview.setError(message); }}

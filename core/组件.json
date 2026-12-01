@@ -1,5 +1,11 @@
 {
   "说明": "背屏组件定义。fields 为数据字段：maml 是背屏端表达式，sample 是电脑预览用的示例值；widgets 的 format 为带单位或标签的显示格式，bare 为只显示数值的格式。数据来源见 docs 开发文档 19背屏组件。",
+  "gradePresets": {
+    "none": {"label": "无", "brightness": 0, "contrast": 0, "saturation": 0, "warmth": 0},
+    "mono": {"label": "黑白", "brightness": 0, "contrast": 0, "saturation": -100, "warmth": 0},
+    "film": {"label": "暖胶片", "brightness": 4, "contrast": -12, "saturation": -26, "warmth": 40},
+    "cool": {"label": "冷调", "brightness": 0, "contrast": 10, "saturation": -12, "warmth": -40}
+  },
   "artDefaults": {
     "art": {
       "face": 0,
