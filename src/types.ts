@@ -4,7 +4,6 @@ export type WidgetKey = (typeof import('../core/组件.json'))['widgets'][number
 /** 旧名称，组件绘制与字形数据仍按组件键索引 */
 export type RowKey = WidgetKey;
 export type Align = 'left' | 'center' | 'right';
-export type WidgetEffect = 'none' | 'shadow' | 'outline';
 export type PlateStyle = { enabled: boolean; color: string; opacity: number; padding: number; radius: number };
 export type WidgetArt = { face: number; weight: number | null; spacing: number;
   outline: { enabled: boolean; color: string; width: number };
@@ -20,7 +19,7 @@ export type Decoration = { id: string; kind: 'line' | 'circle' | 'border' | 'gra
   width: number; height: number; color: string; endColor: string; opacity: number; thickness: number; angle: number; file?: string };
 export type SavedStyle = { id: string; name: string; font: string; color: string; art: WidgetArt };
 /** 一个组件的全部设置（作品 v3）。font、color 为空：时间、日期、星期沿用壁纸原有的，其余组件跟随时间组件 */
-export type Widget = { key: WidgetKey; x: number; y: number; size: number; align: Align; font: string; color: string; effect: WidgetEffect;
+export type Widget = { key: WidgetKey; x: number; y: number; size: number; align: Align; font: string; color: string;
   art: WidgetArt; graphic: GraphicStyle; clockDesign?: ClockDesign; language: 'zh' | 'en'; label: boolean; text?: string; hourFormat?: 'auto' | '24' | '12'; seconds?: boolean };
 export type Framing = { scale: number; x: number; y: number; flip: boolean };
 export type Motion = { amount: number; sensitivity: number; smoothing: number; vertical: number; fps: number };

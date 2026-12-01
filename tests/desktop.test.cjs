@@ -57,11 +57,13 @@ test('WE 设置：按工坊编号或规范路径匹配，兼容 Monitor0 和扁�
 
 test('套用模板只修改排版，已有组件保留各自外观与壁纸设置',()=>{
   const first=model.create({properties:{birds:false}});
-  Object.assign(widget(first,'time'),{font:'/自选字体.ttf',color:'#fa1234',y:.73,effect:'outline'});
+  Object.assign(widget(first,'time'),{font:'/自选字体.ttf',color:'#fa1234',y:.73});
+  widget(first,'time').art.outline.enabled=true;
   first.layers={'4':{visible:false}};
   const template={layout:model.templateLayout(first)};
   const second=model.create({properties:{birds:true,clouds:'original'},hasClock:false});
-  Object.assign(widget(second,'time'),{color:'#ffffff',font:'theme:font.ttf',effect:'shadow'});
+  Object.assign(widget(second,'time'),{color:'#ffffff',font:'theme:font.ttf'});
+  widget(second,'time').art.shadow.enabled=true;
   widget(second,'week').language='zh';
   const result=model.applyTemplate(second,template);
   assert.equal(result.showWidgets,true);

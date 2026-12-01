@@ -2,7 +2,6 @@
 // 组件定义（core/组件.json）由调用方传入：打包后 core 不在 app.asar 里，界面则在构建时打包这份 JSON。
 'use strict';
 
-const EFFECTS = ['none', 'shadow', 'outline'];
 const ALIGNS = ['left', 'center', 'right'];
 const HOUR_FORMATS = ['auto', '24', '12'];
 const QUALITIES = ['compact', 'standard', 'high'];
@@ -47,10 +46,12 @@ function createProjectModel(definitions) {
       // 字体、颜色留空：时间、日期、星期沿用壁纸原有的，其余组件跟随时间组件。
       font: typeof input.font === 'string' ? input.font : '',
       color: typeof input.color === 'string' ? input.color : '',
-      effect: pick(input.effect, EFFECTS, 'none'),
       language: pick(input.language, ['zh', 'en'], key === 'week' ? 'en' : 'zh'),
       label: input.label !== false,
     };
+    // 将旧作品的互斥效果换算成当时的逻辑像素。
+    if (input.effect === 'outline') Object.assign(item.art.outline, { enabled: true, width: Math.max(1, item.size * .05) });
+    if (input.effect === 'shadow') Object.assign(item.art.shadow, { enabled: true, angle: 90, distance: item.size * .04, blur: item.size * .08 });
     if (key === 'text') item.text = [...String(input.text ?? spec.sample)].slice(0, 40).join('');
     if (key === 'time') {
       item.clockDesign = clockDesign(input.clockDesign);
@@ -171,11 +172,11 @@ function createProjectModel(definitions) {
   /** 需要转换核心重新生成组件字形的字段；位置与对齐只在画布上移动，不在其中 */
   function glyphSignature(project) {
     const value = normalize(project);
-    return JSON.stringify([value.showWidgets, value.decorations, value.widgets.map(item => [item.key, item.size, item.font, item.color, item.effect, item.art, item.clockDesign, item.graphic, item.language,
+    return JSON.stringify([value.showWidgets, value.decorations, value.widgets.map(item => [item.key, item.size, item.font, item.color, item.art, item.clockDesign, item.graphic, item.language,
       item.label, item.text ?? null, item.hourFormat ?? null, item.seconds ?? null]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))]);
   }
 
-  return { KEYS, EFFECTS, DEFAULT_EXPORT, DEFAULT_MOTION, DEFAULT_FRAMING, specOf, widget, exportSettings, normalize, create, migrate,
+  return { KEYS, DEFAULT_EXPORT, DEFAULT_MOTION, DEFAULT_FRAMING, specOf, widget, exportSettings, normalize, create, migrate,
     templateLayout, applyTemplate, migrateTemplate, builtinTemplates, glyphSignature };
 }
 

@@ -74,6 +74,11 @@ export function WidgetsPanel({ project, update, data, fonts, onFonts, rows, sele
     });
     return () => { active = false; };
   }, [widget?.font, fonts]);
+  const ink = widget?.color || (core ? data.detail.sourceColors?.[key] : timeColor || data.detail.sourceColors?.time) || '#f8fbff';
+  const [r,g,b] = (ink.match(/[a-f\d]{2}/gi) || []).map(channel => parseInt(channel, 16));
+  const contrast = .2126*r+.7152*g+.0722*b >= 128 ? '#000000' : '#ffffff';
+  const setOutline = (patch: Partial<Widget['art']['outline']>) => widget && change({art: {...widget.art, outline:{...widget.art.outline,...patch}}}, 'outline');
+  const setShadow = (patch: Partial<Widget['art']['shadow']>) => widget && change({art: {...widget.art, shadow:{...widget.art.shadow,...patch}}}, 'shadow');
   const sourceNote = spec ? definitions.sources[spec.category as keyof typeof definitions.sources]?.note : undefined;
   return <>
     <div className="inspector-section"><Toggle label="显示组件" checked={project.showWidgets} onChange={v => void toggle(v)}/>
@@ -111,8 +116,19 @@ export function WidgetsPanel({ project, update, data, fonts, onFonts, rows, sele
         <Slider label="数字间距" min={0} max={30} value={widget.art.spacing} onChange={spacing => change({ art: { ...widget.art, spacing } }, 'spacing')}/>}
       <div className="color-field"><span>颜色</span><div className="color-controls"><ColorWell label={`${spec.name}颜色`} value={widget.color || (core ? data.detail.sourceColors?.[widget.key] : timeColor || data.detail.sourceColors?.time) || '#ffffff'} onChange={value => change({ color: value }, 'widget-color')}/>
         <ResetButton label={core ? '使用壁纸原颜色' : '跟随时间颜色'} onClick={() => change({ color: '' })}/></div></div>
-      <div className="alignment-field"><span>文字效果</span><Segmented glass={false} label={`${spec.name}文字效果`} value={widget.effect} onChange={effect => change({ effect })}
-        options={[{ value: 'none', label: '无' }, { value: 'shadow', label: '阴影' }, { value: 'outline', label: '描边' }]}/></div>
+      <Toggle label="描边" checked={widget.art.outline.enabled} onChange={enabled => setOutline({enabled})}/>
+      {widget.art.outline.enabled && <>
+        <div className="color-field"><span>描边颜色</span><ColorWell label="描边颜色" value={widget.art.outline.color || contrast} onChange={color => setOutline({color})}/></div>
+        <Slider label="描边粗细" min={0} max={12} step={.25} digits={2} value={widget.art.outline.width} onChange={width => setOutline({width})}/>
+      </>}
+      <Toggle label="阴影" checked={widget.art.shadow.enabled} onChange={enabled => setShadow({enabled})}/>
+      {widget.art.shadow.enabled && <>
+        <div className="color-field"><span>阴影颜色</span><ColorWell label="阴影颜色" value={widget.art.shadow.color || contrast} onChange={color => setShadow({color})}/></div>
+        <Slider label="阴影方向" min={0} max={360} suffix="°" value={widget.art.shadow.angle} onChange={angle => setShadow({angle})}/>
+        <Slider label="阴影距离" min={0} max={32} value={widget.art.shadow.distance} onChange={distance => setShadow({distance})}/>
+        <Slider label="阴影模糊" min={0} max={24} value={widget.art.shadow.blur} onChange={blur => setShadow({blur})}/>
+        <Slider label="阴影不透明度" min={0} max={100} suffix="%" value={Math.round(widget.art.shadow.opacity*100)} onChange={v => setShadow({opacity:v/100})}/>
+      </>}
       <div className="alignment-field"><span>对齐</span><Segmented glass={false} label={`${spec.name}对齐`} value={widget.align} onChange={align => change({ align })}
         options={([['left', AlignLeft, '左对齐'], ['center', AlignCenter, '居中'], ['right', AlignRight, '右对齐']] as const).map(([value, Icon, title]) => ({ value, label: '', icon: <Icon size={15} aria-label={`${spec.name}${title}`}/>, title }))}/></div>
       {'format' in spec && <Toggle label="显示单位与标签" checked={widget.label} onChange={v => change({ label: v })}/>}

@@ -310,33 +310,40 @@ def ink_width(font, text):
     return max(1, math.ceil((right-left) / RASTER_SCALE))
 
 
-def glyph_style(font, color, effect):
-    stroke = max(RASTER_SCALE, round(font.size*.05)) if effect=="outline" else 0
-    offset, blur = (round(font.size*.04), font.size*.08) if effect=="shadow" else (0, 0)
-    pad = math.ceil(max(stroke, offset+3*blur)/RASTER_SCALE)
+def glyph_style(font, color, effect, art):
+    outline, shadow = art.get("outline", {}), art.get("shadow", {})
+    scale = RASTER_SCALE
+    stroke = round(outline.get("width", 0)*scale) if outline.get("enabled") else 0
+    distance = shadow.get("distance", 0)*scale
+    blur = shadow.get("blur", 0)*scale
+    opacity = shadow.get("opacity", .45) if shadow.get("enabled") else 0
+    if effect == "outline": stroke = max(scale, round(font.size*.05))
+    if effect == "shadow": distance, blur, opacity = round(font.size*.04), font.size*.08, .45
+    angle = math.radians(shadow.get("angle", 90))
+    dx, dy = round(distance*math.cos(angle)), round(distance*math.sin(angle))
+    pad = math.ceil((stroke + (max(abs(dx), abs(dy)) + 3*blur if opacity else 0))/scale)
     r,g,b = ImageColor.getrgb(color)
     contrast = "black" if .2126*r+.7152*g+.0722*b >= 128 else "white"
-    return pad, stroke, offset, blur, contrast
+    return pad, stroke, outline.get("color") or contrast, dx, dy, blur, opacity, shadow.get("color") or contrast
 
 
 def save_glyph(stage, file, text, font, width, height, bounds, color, style, x):
-    pad, stroke, offset, blur, contrast = style
-    image = Image.new("RGBA", ((width+2*pad)*RASTER_SCALE, (height+2*pad)*RASTER_SCALE))
+    pad, stroke, outline, dx, dy, blur, opacity, shade = style
+    ink = Image.new("RGBA", ((width+2*pad)*RASTER_SCALE, (height+2*pad)*RASTER_SCALE))
     top, bottom = bounds
     x += pad*RASTER_SCALE
-    baseline = (image.height - bottom + top) / 2 - top
-    if blur:
-        shadow = Image.new("L", image.size)
-        ImageDraw.Draw(shadow).text((x, baseline+offset), text, anchor="ls", font=font, fill=255)
-        shadow = shadow.filter(ImageFilter.GaussianBlur(blur)).point(lambda value:round(value*.45))
-        image = Image.new("RGBA", image.size, contrast)
-        image.putalpha(shadow)
-        ink = Image.new("RGBA", image.size)
-    else:
-        ink = image
+    baseline = (ink.height - bottom + top) / 2 - top
     ImageDraw.Draw(ink).text((x, baseline), text, anchor="ls", font=font, fill=color,
-                            stroke_width=stroke, stroke_fill=contrast)
-    if blur:image.alpha_composite(ink)
+                             stroke_width=stroke, stroke_fill=outline)
+    if opacity:
+        mask = Image.new("L", ink.size)
+        mask.paste(ink.getchannel("A"), (dx, dy))
+        if blur: mask = mask.filter(ImageFilter.GaussianBlur(blur))
+        image = Image.new("RGBA", ink.size, shade)
+        image.putalpha(mask.point(lambda alpha: round(alpha*opacity)))
+        image.alpha_composite(ink)
+    else:
+        image = ink
     image.save(stage / file, compress_level=1)
 
 
@@ -381,7 +388,8 @@ def number_row(stage, font, key, fields, punctuation, color, style, spacing=0):
     return {"key": key, "w": total, "h": height, "digits": number_files, "pieces": pieces}
 
 
-def time_row(stage, font, color, effect, design, spacing, seconds):
+def time_row(stage, font, color, effect, art, design, seconds):
+    spacing = art.get("spacing", 0)
     """排好一或两条基线；每个片段记录自己的图集与绘制外框。"""
     lines = [[]]
     palettes, assets = {}, []
@@ -391,7 +399,7 @@ def time_row(stage, font, color, effect, design, spacing, seconds):
         ink, scale = setting["color"] or color, setting["scale"]
         if ink not in palettes:
             key = "time" if not palettes else "time_" + role
-            style = glyph_style(font, ink, effect)
+            style = glyph_style(font, ink, effect, art)
             base = number_row(stage, font, key, [":", field+"1", field+"0"], ":", ink, style)
             palettes[ink] = base, style[0]
             assets.extend(base["digits"] + [base["pieces"][0]["asset"]])
@@ -563,7 +571,7 @@ def build_clock(stage, config, selected):
         if font is None:
             continue
         face = apply_weight(font, used, art.get("weight"))
-        style = glyph_style(font, color, custom.get("effect", "none"))
+        style = glyph_style(font, color, custom.get("effect", "none"), art)
         if key == "time":
             time_data, time_index = used, font.index
         name = next((role for role, value in ROLE_KEYS.items() if value == key), label)
@@ -586,7 +594,7 @@ def build_clock(stage, config, selected):
             if design == WIDGET_DATA["artDefaults"]["clockDesign"]:
                 row = number_row(stage, font, "time", fields, ":", color, style, art.get("spacing", 0))
             else:
-                row, files = time_row(stage, font, color, custom.get("effect", "none"), design, art.get("spacing", 0), config["显示秒"])
+                row, files = time_row(stage, font, color, custom.get("effect", "none"), art, design, config["显示秒"])
                 assets.extend(files)
             row["hourFormat"] = config.get("时制", "24")
         else:
