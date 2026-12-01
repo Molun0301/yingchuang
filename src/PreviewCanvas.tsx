@@ -225,11 +225,10 @@ export function PreviewCanvas(props:Props) {
         const values=widgets.values(moment,samples);
         for(const row of preview.clock.rows){
           const setting=project.widgets.find(item=>item.key===row.key);if(!setting||row.sourceVisible===false)continue;
-          const parts=rowParts({...row,language:setting.language},values),unit=Math.min(width/976,height/596)*setting.size/row.size,pad=row.pad||0;
+          const parts=rowParts({...row,language:setting.language},values),unit=Math.min(width/976,height/596)*setting.size/row.size;
           let x=setting.x*width;const y=setting.y*height;
           if(setting.align==='left')x+=parts.w*unit/2;if(setting.align==='right')x-=parts.w*unit/2;
-          const paint=(file:string|undefined,px:number,w:number)=>{const image=file?glyphs.current.get(file):null;if(image)ctx.drawImage(image,px-(w/2+pad)*unit,y-(row.h/2+pad)*unit,(w+2*pad)*unit,(row.h+2*pad)*unit);};
-          for(const part of parts.parts)paint(part.file,x+part.x*unit,part.w);
+          widgets.paintRow(ctx,glyphs.current,row,parts,x,y,unit);
           const box={key:row.key,x:x-parts.w*unit/2,y:y-row.h*unit/2,w:parts.w*unit,h:row.h*unit};boxes.current.push(box);
           if(selection.includes(row.key)&&!tilt&&!layers){ctx.save();ctx.strokeStyle='rgba(255,255,255,.9)';ctx.lineWidth=1.5;ctx.setLineDash([5,4]);ctx.strokeRect(box.x-9,box.y-8,box.w+18,box.h+16);ctx.setLineDash([]);ctx.fillStyle='#ffffff';for(const dx of [-9,box.w+9])for(const dy of [-8,box.h+8]){ctx.beginPath();ctx.arc(box.x+dx,box.y+dy,3,0,Math.PI*2);ctx.fill();}ctx.restore();}
         }

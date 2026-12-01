@@ -678,8 +678,12 @@ def add_clock(root, layout, config):
                 expression = digit_expression(part["digit"]) if "digit" in part else None
                 if expression and row.get("hourFormat") == "12":
                     expression = expression.replace("#hour24", "ifelse(eq(#hour24%12,0),12,#hour24%12)")
-                attrs = {"src":part["asset"]} if "asset" in part else {"src":f"assets/clock_{key}_num.png","srcid":expression}
-                element(line,"Image",x=f"{number(part['x'])}*#clock_unit",y="0",w=f"{part['w']+margin}*#clock_unit",**attrs,**align)
+                attrs = {"src":part["asset"]} if "asset" in part else {
+                    "src": part.get("digits",row["digits"])[0].rsplit("_",1)[0]+".png", "srcid": expression}
+                pad = 2*part.get("pad", row.get("pad",0))
+                size = {**align, "h":f"{number(part.get('h', row['h'])+pad)}*#clock_unit"}
+                element(line,"Image",x=f"{number(part['x'])}*#clock_unit",y=f"{number(part.get('y',0))}*#clock_unit",
+                        w=f"{number(part['w']+pad)}*#clock_unit",**attrs,**size)
         return
     margin, half_width = layout["margin"], layout["half_width"]
     left = f"#view_width*{number(config['避让左侧比例'])}"

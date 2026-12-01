@@ -107,6 +107,8 @@ export function WidgetsPanel({ project, update, data, fonts, onFonts, rows, sele
           if (target) change({ font: target.file, art: { ...widget.art, weight: null, face: target.index } });
         }}>{[...new Set([...weights.keys(), face.weight])].sort((a, b) => a - b).map(weight => <option key={weight} value={weight}>{weight}</option>)}</Select></label>}
       <Slider label="字号" value={widget.size} min={10} max={180} onChange={v => change({ size: v }, 'widget-size')}/>
+      {(widget.key === 'time' || widget.key === 'date' || ('format' in spec && /\{(?!wx|air|lm|ld)/.test(spec.format!))) &&
+        <Slider label="数字间距" min={0} max={30} value={widget.art.spacing} onChange={spacing => change({ art: { ...widget.art, spacing } }, 'spacing')}/>}
       <div className="color-field"><span>颜色</span><div className="color-controls"><ColorWell label={`${spec.name}颜色`} value={widget.color || (core ? data.detail.sourceColors?.[widget.key] : timeColor || data.detail.sourceColors?.time) || '#ffffff'} onChange={value => change({ color: value }, 'widget-color')}/>
         <ResetButton label={core ? '使用壁纸原颜色' : '跟随时间颜色'} onClick={() => change({ color: '' })}/></div></div>
       <div className="alignment-field"><span>文字效果</span><Segmented glass={false} label={`${spec.name}文字效果`} value={widget.effect} onChange={effect => change({ effect })}
@@ -117,7 +119,18 @@ export function WidgetsPanel({ project, update, data, fonts, onFonts, rows, sele
       {widget.key === 'text' && <label className="stack-field"><span>自定义文字</span><input aria-label="自定义文字" maxLength={40} value={widget.text ?? ''} onChange={e => change({ text: [...e.target.value].slice(0, 40).join('') }, 'widget-text')}/></label>}
       {'lang' in spec && spec.lang && <label className="stack-field"><span>语言</span><Select aria-label={`${spec.name}语言`} value={widget.language} onChange={e => change({ language: e.target.value as 'zh' | 'en' })}><option value="zh">中文</option><option value="en">英文</option></Select></label>}
       {widget.key === 'time' && <><label className="stack-field"><span>时间格式</span><Select aria-label="时间格式" value={widget.hourFormat ?? 'auto'} onChange={e => change({ hourFormat: e.target.value as Widget['hourFormat'] })}><option value="auto">跟随壁纸</option><option value="24">24 小时</option><option value="12">12 小时</option></Select></label>
-        <Toggle label="显示秒数" checked={widget.seconds === true} onChange={v => change({ seconds: v })}/></>}
+        <Toggle label="显示秒数" checked={widget.seconds === true} onChange={v => change({ seconds: v })}/>
+        <div className="alignment-field"><span>时钟排版</span><Segmented label="时钟排版" glass={false} value={widget.clockDesign!.layout}
+          options={[{ value: 'horizontal', label: '横排' }, { value: 'stacked', label: '上下两行' }]}
+          onChange={layout => change({clockDesign: { ...widget.clockDesign!, layout }})}/></div>
+        {([['hour','小时'],['minute','分钟'],['second','秒']] as const).filter(([part]) => part !== 'second' || widget.seconds).map(([part, label]) => {
+          const design = widget.clockDesign!, style = design[part];
+          const set = (patch: Partial<typeof style>) => change({clockDesign: { ...design, [part]: { ...style, ...patch } }}, 'clock-'+part);
+          return <div key={part}><Slider label={label+'大小'} min={35} max={200} suffix="%" value={Math.round(style.scale*100)} onChange={v => set({scale:v/100})}/>
+            <div className="color-field"><span>{label}颜色</span><div className="color-controls">
+              <ColorWell label={label+'颜色'} value={style.color || widget.color || data.detail.sourceColors?.time || '#f8fbff'} onChange={color => set({color})}/>
+              <ResetButton label={'跟随时间颜色 · '+label} onClick={() => set({color:''})}/></div></div></div>;
+        })}</>}
       {sourceNote && <div className="hint widget-source"><Info size={13}/>{sourceNote}</div>}
     </div>}
   </>;

@@ -48,7 +48,7 @@
       const hour = row.hourFormat === '12' ? (v.h % 12 || 12) : v.h;
       const fields = { ...v, h: hour };
       return { w: row.w, parts: row.pieces.map(part => ({
-        file: part.asset || row.digits[Math.floor(fields[part.digit[0]] / (10 ** Number(part.digit[1]))) % 10], x: part.x, w: part.w })) };
+        file: part.asset || (part.digits || row.digits)[Math.floor(fields[part.digit[0]] / (10 ** Number(part.digit[1]))) % 10], x: part.x, w: part.w })) };
     }
     const parts = [];
     let x = 0;
@@ -75,7 +75,17 @@
     return { w: x, parts };
   }
 
-  const api = { lunar, values, rowParts, widgetText };
+  function paintRow(ctx, images, row, layout, x, y, unit) {
+    for (const [index, part] of layout.parts.entries()) {
+      const source = row.pieces?.[index], image = images.get(part.file);
+      if (!image) continue;
+      const pad = source?.pad ?? row.pad ?? 0;
+      const w = (part.w + 2*pad)*unit, h = ((source?.h ?? row.h) + 2*pad)*unit;
+      ctx.drawImage(image, x + part.x*unit - w/2, y + (source?.y || 0)*unit - h/2, w, h);
+    }
+  }
+
+  const api = { lunar, values, rowParts, widgetText, paintRow };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.YingchuangWidgets = api;
 })(globalThis);

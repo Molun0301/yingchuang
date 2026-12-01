@@ -355,7 +355,7 @@ def write_text(stage, file, text, font, height, bounds, color, style):
     return width
 
 
-def number_row(stage, font, key, fields, punctuation, color, style):
+def number_row(stage, font, key, fields, punctuation, color, style, spacing=0):
     digits = "0123456789"
     bounds = ink_bounds(font, digits)
     height = math.ceil((bounds[1]-bounds[0]) / RASTER_SCALE)
@@ -366,7 +366,7 @@ def number_row(stage, font, key, fields, punctuation, color, style):
     mark_width = max(3, ink_width(font, punctuation) + 3)
     mark_file = f"assets/clock_{key}_mark.png"
     write_glyph(stage, mark_file, punctuation, font, mark_width, height, bounds, color, style)
-    total = sum(mark_width if field == punctuation else width for field in fields)
+    total = sum(mark_width if field == punctuation else width for field in fields) + (len(fields)-1)*spacing
     pieces = []
     edge = -total / 2
     for field in fields:
@@ -377,8 +377,47 @@ def number_row(stage, font, key, fields, punctuation, color, style):
         else:
             part["digit"] = field
         pieces.append(part)
-        edge += part_width
+        edge += part_width + spacing
     return {"key": key, "w": total, "h": height, "digits": number_files, "pieces": pieces}
+
+
+def time_row(stage, font, color, effect, design, spacing, seconds):
+    """排好一或两条基线；每个片段记录自己的图集与绘制外框。"""
+    lines = [[]]
+    palettes, assets = {}, []
+    for field, role in (("h", "hour"), ("m", "minute"), ("s", "second")):
+        if field == "s" and not seconds: break
+        setting = design[role]
+        ink, scale = setting["color"] or color, setting["scale"]
+        if ink not in palettes:
+            key = "time" if not palettes else "time_" + role
+            style = glyph_style(font, ink, effect)
+            base = number_row(stage, font, key, [":", field+"1", field+"0"], ":", ink, style)
+            palettes[ink] = base, style[0]
+            assets.extend(base["digits"] + [base["pieces"][0]["asset"]])
+        base, pad = palettes[ink]
+        if field == "m" and design["layout"] == "stacked": lines.append([])
+        line = lines[-1]
+        if line:
+            mark = base["pieces"][0]
+            line.append({"asset": mark["asset"], "w": mark["w"]*scale, "h": base["h"]*scale, "pad": pad*scale})
+        for place in ("1", "0"):
+            line.append({"digits": base["digits"], "digit": field+place, "w": base["pieces"][1]["w"]*scale,
+                         "h": base["h"]*scale, "pad": pad*scale})
+    heights = [max(p["h"] for p in line) for line in lines]
+    gap = max(3, round(font.size / RASTER_SCALE * .12))
+    height = sum(heights) + gap * (len(lines)-1)
+    top, width = -height/2, 0
+    for line, h in zip(lines, heights):
+        total = sum(p["w"] for p in line) + spacing*(len(line)-1)
+        edge = -total/2
+        for p in line:
+            p.update(x=edge+p["w"]/2, y=top+h/2)
+            edge += p["w"] + spacing
+        width = max(width, total)
+        top += h + gap
+    return {"key": "time", "w": width, "h": height, "pieces": [p for line in lines for p in line],
+            "digits": assets[:10]}, assets
 
 
 def widget_tokens(key, row):
@@ -418,7 +457,7 @@ def token_glyphs(tokens, language="zh"):
     return "".join(dict.fromkeys(text))
 
 
-def seq_row(stage, font, key, tokens, color, style, language="zh"):
+def seq_row(stage, font, key, tokens, color, style, language="zh", spacing=0):
     """组件行：固定文字、可变位数数字与选项文字依次排列，背屏端按实际数值计算位置。"""
     numbers = [token for token in tokens if token[0] == "n"]
     probe = [token[1] for token in tokens if token[0] == "s" and token[1].strip()]
@@ -432,7 +471,7 @@ def seq_row(stage, font, key, tokens, color, style, language="zh"):
     row = {"key": key, "kind": "seq", "h": height, "segments": []}
     assets = []
     if numbers:
-        width = max(ink_width(font, digit) for digit in "0123456789") + 2
+        width = max(ink_width(font, digit) for digit in "0123456789") + 2 + spacing
         row["digits"] = [f"assets/w_{key}_num_{i}.png" for i in range(10)]
         row["digitW"] = width
         for digit, file in zip("0123456789", row["digits"]):
@@ -540,13 +579,18 @@ def build_clock(stage, config, selected):
             row = {"key": "week", "w": width, "h": height, "weekdays": files}
             assets += files
         elif key == "date":
-            row = number_row(stage, font, "date", ["Y3","Y2","Y1","Y0",".","M1","M0",".","D1","D0"], ".", color, style)
+            row = number_row(stage, font, "date", ["Y3","Y2","Y1","Y0",".","M1","M0",".","D1","D0"], ".", color, style, art.get("spacing", 0))
         elif key == "time":
             fields = ["h1","h0",":","m1","m0"] + ([":","s1","s0"] if config["显示秒"] else [])
-            row = number_row(stage, font, "time", fields, ":", color, style)
+            design = custom.get("clockDesign", WIDGET_DATA["artDefaults"]["clockDesign"])
+            if design == WIDGET_DATA["artDefaults"]["clockDesign"]:
+                row = number_row(stage, font, "time", fields, ":", color, style, art.get("spacing", 0))
+            else:
+                row, files = time_row(stage, font, color, custom.get("effect", "none"), design, art.get("spacing", 0), config["显示秒"])
+                assets.extend(files)
             row["hourFormat"] = config.get("时制", "24")
         else:
-            row, files = seq_row(stage, font, key, tokens, color, style, language)
+            row, files = seq_row(stage, font, key, tokens, color, style, language, art.get("spacing", 0))
             assets += files
         if key in ("date", "time"):
             assets += row["digits"] + [part["asset"] for part in row["pieces"] if "asset" in part]
@@ -574,7 +618,7 @@ def build_clock(stage, config, selected):
     return {"rows": rows, "sizes": [next((r["size"] for r in rows if r["key"] == k), defaults[k]) for k in CORE_KEYS],
             "week_names": list(words), "height": bottom-top,
             "half_width": max(176, max((row["w"] for row in core), default=0)/2), "margin": 12,
-            "assets": assets, "fonts": audit, "warnings": warnings}
+            "assets": list(dict.fromkeys(assets)), "fonts": audit, "warnings": warnings}
 
 
 DIGIT_VARS = {"Y": "year", "M": "month1", "D": "date", "h": "hour24", "m": "minute", "s": "second"}
@@ -601,7 +645,7 @@ def row_parts(row, values):
         return row["w"], [(row["weekdays"][values["w"]], 0, row["w"])]
     if "segments" not in row:
         fields = {**values, "h": (values["h"] % 12 or 12) if row.get("hourFormat") == "12" else values["h"]}
-        return row["w"], [(part.get("asset") or row["digits"][fields[part["digit"][0]] // 10**int(part["digit"][1]) % 10],
+        return row["w"], [(part.get("asset") or part.get("digits", row["digits"])[fields[part["digit"][0]] // 10**int(part["digit"][1]) % 10],
                            part["x"], part["w"]) for part in row["pieces"]]
     parts, x = [], 0
 
@@ -647,6 +691,7 @@ def draw_clock(canvas, stage, clock, center_x, center_y, unit, samples=None):
         y = row["ny"]*canvas.height if "ny" in row else center_y + row["y"]*unit
         if row.get("align") == "left": cx += width*unit/2
         elif row.get("align") == "right": cx -= width*unit/2
-        margin = 2*row.get("pad", 0)
-        for file, x, w in parts:
-            paint(file, cx + x*unit, y, w+margin, row["h"]+margin)
+        for i, (file, x, w) in enumerate(parts):
+            part = row["pieces"][i] if "pieces" in row else {}
+            margin = 2 * part.get("pad", row.get("pad", 0))
+            paint(file, cx + x*unit, y + part.get("y", 0)*unit, w+margin, part.get("h", row["h"])+margin)

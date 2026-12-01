@@ -178,8 +178,6 @@ function drawClock(date) {
   const y = canvas.height/2;
   const samples = config['组件示例'] || {};
   const values = YingchuangWidgets.values(date, samples, samples.lm !== undefined && samples.ld !== undefined ? { lm: samples.lm, ld: samples.ld } : undefined);
-  const paint = (file, cx, cy, w, h) =>
-    ctx.drawImage(images.get(file), cx-w*unit/2, cy-h*unit/2, w*unit, h*unit);
   for (const row of clock.rows) {
     if (row.visible === false) continue;
     const parts = YingchuangWidgets.rowParts(row, values);
@@ -187,8 +185,7 @@ function drawClock(date) {
     const rowY = row.ny === undefined ? y + row.y*unit : row.ny*canvas.height;
     if (row.align === 'left') rowX += parts.w*unit/2;
     if (row.align === 'right') rowX -= parts.w*unit/2;
-    const margin = 2*(row.pad || 0);
-    for (const part of parts.parts) paint(part.file, rowX+part.x*unit, rowY, part.w+margin, row.h+margin);
+    YingchuangWidgets.paintRow(ctx, images, row, parts, rowX, rowY, unit);
   }
 }
 
