@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, X, Check, Info, AlignLeft, AlignCenter, AlignRight, Clock3, CalendarDays, Moon, Footprints, Route, Flame, Activity, Target, CloudSun, Thermometer, Droplets, Wind, Sunrise, Sunset, BatteryMedium, MessageSquare, PhoneMissed, Type } from 'lucide-react';
-import type { FontOption, Project, ThemeDetail, Widget, WidgetKey } from '../types';
+import type { ClockRow, FontOption, Project, ThemeDetail, Widget, WidgetKey } from '../types';
 import { ColorWell, ResetButton, Slider, Toggle } from '../controls';
 import { Select } from '../Select';
 import { Segmented } from '../ui';
@@ -11,9 +11,9 @@ import { definitions, model, widgetSpec } from './model';
 export const widgetIcons: Record<WidgetKey, typeof Clock3> = { time: Clock3, date: CalendarDays, week: CalendarDays, lunar: Moon, steps: Footprints, distance: Route, calories: Flame, active: Activity, goal: Target, weather: CloudSun, temperature: Thermometer, range: Thermometer, humidity: Droplets, air: Wind, sunrise: Sunrise, sunset: Sunset, battery: BatteryMedium, sms: MessageSquare, calls: PhoneMissed, text: Type };
 
 type Props = { project: Project; update: (change: (project: Project) => void, key?: string) => void; data: ThemeDetail; fonts: FontOption[]; onFonts: (fonts: FontOption[]) => void;
-  selection: WidgetKey[]; onSelect: (keys: WidgetKey[]) => void; focusFont: WidgetKey | null; onFocused: () => void };
+  rows: ClockRow[]; selection: WidgetKey[]; onSelect: (keys: WidgetKey[]) => void; focusFont: WidgetKey | null; onFocused: () => void };
 
-export function WidgetsPanel({ project, update, data, fonts, onFonts, selection, onSelect, focusFont, onFocused }: Props) {
+export function WidgetsPanel({ project, update, data, fonts, onFonts, rows, selection, onSelect, focusFont, onFocused }: Props) {
   const [adding, setAdding] = useState(false), [position, setPosition] = useState<React.CSSProperties>({});
   const fontField = useRef<HTMLLabelElement>(null), addButton = useRef<HTMLButtonElement>(null), picker = useRef<HTMLDivElement>(null);
   const key = selection[selection.length - 1], widget = project.widgets.find(item => item.key === key);
@@ -56,6 +56,24 @@ export function WidgetsPanel({ project, update, data, fonts, onFonts, selection,
   }
   const spec = widget ? widgetSpec(widget.key) : null, core = Boolean(spec?.core);
   const timeColor = project.widgets.find(item => item.key === 'time')?.color;
+  const options = [...data.detail.fonts, ...fonts];
+  const time = project.widgets.find(item => item.key === 'time');
+  const fontPath = widget?.font || (!core && time?.font) || ('theme:' + (data.detail.sourceFonts?.[core ? key : 'time'] || ''));
+  const chosen = options.find(option => option.value === fontPath);
+  const face = chosen?.faces?.[widget?.art.face || 0] || rows.find(row => row.key === key)?.fontFace;
+  const weights = new Map<number, { file: string; index: number }>();
+  for (const option of options) for (const candidate of option.faces || []) {
+    if (face && JSON.stringify(candidate.group) === JSON.stringify(face.group) && !candidate.range &&
+        (!weights.has(candidate.weight) || option === chosen)) weights.set(candidate.weight, { file: option.value, index: candidate.index });
+  }
+  useEffect(() => {
+    if (!widget?.font || widget.font.startsWith('theme:') || fonts.some(option => option.value === widget.font)) return;
+    let active = true;
+    void window.yingchuang.fonts(widget.font).then(extra => {
+      if (active && extra.some(option => option.value === widget.font)) onFonts([...fonts, ...extra.filter(option => !fonts.some(item => item.value === option.value))]);
+    });
+    return () => { active = false; };
+  }, [widget?.font, fonts]);
   const sourceNote = spec ? definitions.sources[spec.category as keyof typeof definitions.sources]?.note : undefined;
   return <>
     <div className="inspector-section"><Toggle label="显示组件" checked={project.showWidgets} onChange={v => void toggle(v)}/>
@@ -76,10 +94,18 @@ export function WidgetsPanel({ project, update, data, fonts, onFonts, selection,
         <label>纵向位置<input aria-label={`${spec.name}纵向位置`} type="number" min={0} max={100} step={.1} value={Number((widget.y * 100).toFixed(1))} onChange={e => change({ y: Number(e.target.value) / 100 }, 'widget-y')}/></label></div>
       <label ref={fontField} className="stack-field"><span>字体</span><Select aria-label={`${spec.name}字体`} value={widget.font} onChange={async e => {
         const value = e.target.value;
-        if (value === '__file') { const file = await window.yingchuang.chooseFile('font'); if (file) { onFonts([{ value: file, label: file.split(/[\\/]/).pop() || file }, ...fonts]); change({ font: file }); } }
-        else change({ font: value });
+        if (value === '__file') {
+          const file = await window.yingchuang.chooseFile('font');
+          if (file) change({ font: file, art: { ...widget.art, weight: null, face: 0 } });
+        } else change({ font: value, art: { ...widget.art, weight: null, face: 0 } });
       }}><option value="">{core ? '壁纸原字体' : '跟随时间字体'}</option>{data.detail.fonts.length > 0 && <optgroup label="壁纸内置字体">{data.detail.fonts.map((f, i) => <option key={i} value={f.value}>{f.label}</option>)}</optgroup>}
         <optgroup label="本机字体">{fonts.map((f, i) => <option key={i} value={f.value}>{f.label}</option>)}</optgroup><option value="__file">选择字体文件…</option></Select></label>
+      {face?.range ? <Slider label="字重" value={widget.art.weight ?? face.weight} min={face.range[0]} max={face.range[1]}
+        onChange={weight => change({ art: { ...widget.art, weight } }, 'widget-weight')}/>
+        : face && <label className="stack-field"><span>字重</span><Select aria-label={spec.name + '字重'} value={String(face.weight)} onChange={e => {
+          const target = weights.get(Number(e.target.value));
+          if (target) change({ font: target.file, art: { ...widget.art, weight: null, face: target.index } });
+        }}>{[...new Set([...weights.keys(), face.weight])].sort((a, b) => a - b).map(weight => <option key={weight} value={weight}>{weight}</option>)}</Select></label>}
       <Slider label="字号" value={widget.size} min={10} max={180} onChange={v => change({ size: v }, 'widget-size')}/>
       <div className="color-field"><span>颜色</span><div className="color-controls"><ColorWell label={`${spec.name}颜色`} value={widget.color || (core ? data.detail.sourceColors?.[widget.key] : timeColor || data.detail.sourceColors?.time) || '#ffffff'} onChange={value => change({ color: value }, 'widget-color')}/>
         <ResetButton label={core ? '使用壁纸原颜色' : '跟随时间颜色'} onClick={() => change({ color: '' })}/></div></div>

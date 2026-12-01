@@ -190,6 +190,41 @@ def font_index(font_file, prefer=("SC", "CN", "Hans")):
     return 0
 
 
+def face_info(font, index):
+    names = font["name"]
+    family = names.getDebugName(16) or names.getDebugName(1)
+    os2 = font["OS/2"]
+    axes = font["fvar"].axes if "fvar" in font else []
+    weight = next((axis for axis in axes if axis.axisTag == "wght"), None)
+    return {"index": index, "family": family, "label": names.getDebugName(4) or family,
+            "group": [family, bool(os2.fsSelection & 513), os2.usWidthClass],
+            "weight": weight.defaultValue if weight else os2.usWeightClass,
+            "range": [weight.minValue, weight.maxValue] if weight else None}
+
+
+def font_option(value, source):
+    """枚举文件中的实际字面，包括集合里的独立字重。"""
+    with TTFont(source, fontNumber=0, lazy=True) as first:
+        count = getattr(first.reader, "numFonts", 1)
+        faces = [face_info(first, 0)]
+    for index in range(1, count):
+        if hasattr(source, "seek"): source.seek(0)
+        with TTFont(source, fontNumber=index, lazy=True) as font:
+            faces.append(face_info(font, index))
+    return {"value": value, "label": faces[0]["label"], "faces": faces}
+
+
+def apply_weight(font, data, weight):
+    with TTFont(BytesIO(data), fontNumber=font.index, lazy=True) as table:
+        info = face_info(table, font.index)
+        if weight is not None and info["range"]:
+            low, high = info["range"]
+            info["weight"] = min(high, max(low, weight))
+            font.set_variation_by_axes([info["weight"] if axis.axisTag == "wght" else axis.defaultValue
+                                        for axis in table["fvar"].axes])
+    return info
+
+
 def font_coverage(data, index=0):
     """返回字体内名与字符表；无法读取时返回 None。"""
     try:
@@ -476,6 +511,9 @@ def build_clock(stage, config, selected):
             data = time_data
             source = {name: value for name, value in source.items() if name != "提醒"}
             source["集合序号"] = time_index
+        art = custom.get("art", {})
+        if art.get("face"):
+            source = {**source, "集合序号": art["face"]}
         label = spec["name"]
         font, family, used, notice = resolve_font(data, needed, size, label, source)
         color = ink_color(config, source, key) if key in CORE_KEYS or config.get("时钟颜色", {}).get(key) else time_color or ink_color(config, source, key)
@@ -485,11 +523,12 @@ def build_clock(stage, config, selected):
             warnings.append({"key": key, "message": notice})
         if font is None:
             continue
+        face = apply_weight(font, used, art.get("weight"))
         style = glyph_style(font, color, custom.get("effect", "none"))
         if key == "time":
             time_data, time_index = used, font.index
         name = next((role for role, value in ROLE_KEYS.items() if value == key), label)
-        audit[name] = {**source, "字体内名": family, "SHA-256": sha256(used).hexdigest(), "字号": size, "输出文字颜色": color,
+        audit[name] = {**source, "字体内名": family, "SHA-256": sha256(used).hexdigest(), "字号": size, "输出文字颜色": color, "实际字重": face["weight"], "集合序号": font.index,
                        **({"提醒": notice} if notice else {})}
         if key == "week":
             bounds = ink_bounds(font, words)
@@ -511,6 +550,7 @@ def build_clock(stage, config, selected):
             assets += files
         if key in ("date", "time"):
             assets += row["digits"] + [part["asset"] for part in row["pieces"] if "asset" in part]
+        row["fontFace"] = face
         row["size"] = size
         if style[0]:row["pad"] = style[0]
         row["language"] = language

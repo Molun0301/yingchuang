@@ -32,7 +32,8 @@ class Projects {
     this.store.data.projects[theme.id]=saved;
   }
   save(theme, project) { this.write(theme,project);this.store.save(); }
-  fonts() { return this.systemFonts ||= this.runWorker({operation:'fonts'}); }
+  fonts(file) { if (file) return this.runWorker({operation:'fonts',folder:path.dirname(file)});
+    return this.systemFonts ||= this.runWorker({operation:'fonts'}); }
 
   async ensureClockFont(theme,project) {
     const rows=project.widgets.filter(widget=>['week','date','time'].includes(widget.key)&&!widget.font);

@@ -60,7 +60,8 @@ def test_v2_project_config_and_clock_apply_widget_settings(tmp_path):
     assert set(rows)==set(clockwork.WIDGETS)
     assert {key for key,row in rows.items() if row['visible']}=={'time','week','text'}
     assert rows['time']=={'visible':True,'x':.7,'y':clockwork.WIDGETS['time']['y'],'size':55,'align':'right',
-                          'label':True,'language':'zh','effect':'shadow'}
+                          'label':True,'language':'zh','effect':'shadow',
+                          **{name: clockwork.WIDGET_DATA['artDefaults'][name] for name in ('art','graphic','clockDesign')}}
     assert rows['text']['text']=='Hello' and rows['text']['label'] is False
     assert bridge.selected_clock_fonts(theme,project)['时间'][1]['字体文件']==str(font)
     _,clock=bridge.prepare_clock(request,config)
@@ -423,3 +424,26 @@ def test_glyph_effect_expands_bitmap_and_static_preview(tmp_path,effect,color,co
     expected=Image.new('RGBA',canvas.size)
     expected.alpha_composite(rendered,(round(488-rendered.width/2),round(298-rendered.height/2)))
     assert canvas.tobytes()==expected.tobytes()
+
+
+def test_real_font_weights_are_rendered_per_widget(tmp_path):
+    regular = Path(ImageFont.truetype('DejaVuSans.ttf', 12).path)
+    bold = Path(ImageFont.truetype('DejaVuSans-Bold.ttf', 12).path)
+    normal, heavy = (clockwork.font_option(str(path), path)['faces'][0] for path in (regular, bold))
+    assert normal['group'] == heavy['group'] and [normal['weight'], heavy['weight']] == [400, 700]
+    variable = Path('/usr/share/fonts/truetype/ubuntu/UbuntuSansMono[wght].ttf')
+    if not variable.is_file(): pytest.skip('本机无 Ubuntu Sans Mono 可变字体')
+    info = clockwork.font_option(str(variable), variable)['faces'][0]
+    assert info['range'] == [100, 700]
+    project = project_for()
+    for key, weight in (('time', 655), ('date', 211)):
+        widget_for(project['widgets'], key).update(font=str(variable), art={'weight': weight})
+    config = bridge.config_for(project, {'name': '测试', 'width': 976, 'height': 596})
+    (tmp_path/'assets').mkdir()
+    clock = clockwork.build_clock(tmp_path, config, bridge.selected_clock_fonts({'type':'image'}, project))
+    assert [clock['fonts'][key]['实际字重'] for key in ('时间', '日期')] == [655, 211]
+    first = Image.open(tmp_path/'assets/clock_time_num_8.png').getchannel('A')
+    config['时钟排版']['time']['art']['weight'] = 211
+    clockwork.build_clock(tmp_path, config, bridge.selected_clock_fonts({'type':'image'}, project))
+    second = Image.open(tmp_path/'assets/clock_time_num_8.png').getchannel('A')
+    assert sum(first.getdata()) > sum(second.getdata())

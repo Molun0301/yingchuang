@@ -43,7 +43,7 @@ function installIpc({ipcMain,getWindow,dialog,shell,store,library,projects,resou
     return {theme:publicTheme(theme),properties:theme.properties,detail,project:await projects.forTheme(theme),
       live:{theme:liveTheme(theme),renderer:rendererUrl(),available:fullAvailable(theme),sceneSize:theme.type==='scene'&&detail.sourceSize||[1920,1080]}};
   });
-  handle('fonts',()=>projects.fonts());
+  handle('fonts',file=>projects.fonts(file));
   handle('save-project',(id,project)=>projects.save(themeById(id),project));
   handle('live-patch',(id,project)=>livePatch(themeById(id),project,currentDevice()));
   handle('preview',(id,project,requestId)=>previews.preview(themeById(id),project,requestId));

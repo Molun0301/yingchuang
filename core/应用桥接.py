@@ -350,11 +350,17 @@ def inspect_theme(request):
     for obj in scene["objects"]:
         name=clockwork.theme_value(obj.get("font"),props)
         if isinstance(name,str) and name.strip():font_paths.add(name)
+    font_suffixes = {".otf", ".ttf", ".ttc"}
+    if isinstance(pkg.original, converter.Package):
+        font_paths.update(name for name in pkg.original.entries if Path(name).suffix.lower() in font_suffixes)
+    else:
+        font_paths.update(path.relative_to(pkg.original.path.parent).as_posix() for path in pkg.original.path.parent.rglob("*")
+                          if path.suffix.lower() in font_suffixes)
     fonts = []
     for name in sorted(font_paths):
         try:
-            if pkg.has(name):fonts.append({"value": "theme:" + name, "label": font_name(pkg.read(name), Path(name).stem)})
-        except ValueError:pass
+            if pkg.has(name): fonts.append(clockwork.font_option("theme:" + name, BytesIO(pkg.read(name))))
+        except (ValueError, OSError, clockwork.TTLibError, KeyError): pass
     selected = clockwork.select_fonts(pkg, scene["objects"], worlds, props)
     has_clock = any(role_fonts.values())
     font_issue = "；".join(dict.fromkeys(record["提醒"] for _,record in selected.values() if record.get("提醒")))
@@ -847,25 +853,18 @@ def mirror_layers(stage,layers,width):
     return videos
 
 
-def list_fonts():
-    if sys.platform == "win32":
-        roots = [Path(os.environ.get("WINDIR","C:/Windows"))/"Fonts",Path(os.environ.get("LOCALAPPDATA",""))/"Microsoft/Windows/Fonts"]
-    else:
-        roots = [Path("/usr/share/fonts"),Path.home()/".fonts",Path.home()/".local/share/fonts"]
-    fonts,seen = [],set()
-    for root in roots:
-        if not root.is_dir():continue
-        for path in root.rglob("*"):
-            if path.suffix.lower() not in {".ttf",".otf",".ttc"}:continue
-            key = str(path.resolve())
-            if key in seen:continue
-            seen.add(key)
-            try:
-                with TTFont(path,fontNumber=0,lazy=True) as font:
-                    label = font["name"].getDebugName(4) or path.stem
-                fonts.append({"value":str(path),"label":label})
-            except Exception:pass
-    return sorted(fonts,key=lambda x:x["label"].casefold())
+def list_fonts(folder=None):
+    paths = (Path(folder).iterdir() if folder else
+             (file for root in clockwork.system_font_dirs() for file in root.rglob("*")))
+    fonts, seen = [], set()
+    for path in paths:
+        if path.suffix.lower() not in {".ttf", ".otf", ".ttc"} or path in seen: continue
+        seen.add(path)
+        try:
+            fonts.append(clockwork.font_option(str(path), path))
+        except (OSError, clockwork.TTLibError, ValueError, KeyError):
+            continue
+    return sorted(fonts, key=lambda option: option["label"].casefold())
 
 
 def main():
@@ -884,7 +883,7 @@ def main():
     elif operation == "layer-thumbnails": result = layer_thumbnails(request)
     elif operation == "layer-plans":
         result = [layer_plan({**request,"theme":{**request["theme"],"resolvedScene":scene}}) for scene in request["scenes"]]
-    elif operation == "fonts": result = list_fonts()
+    elif operation == "fonts": result = list_fonts(request.get("folder"))
     elif operation == "ffmpeg":
         import imageio_ffmpeg
         result = {"path": imageio_ffmpeg.get_ffmpeg_exe()}

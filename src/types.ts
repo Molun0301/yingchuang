@@ -46,7 +46,8 @@ export type BuildReport = { notes: string[]; restored: string[]; layers: number;
 export type Settings = { roots: string[]; outputDirectory: string; deviceId: string; appearance?: Partial<Appearance>; timeVariationNotice?: boolean };
 export type AppState = { themes: Theme[]; roots: string[]; favorites: string[]; templates: Template[]; styles: SavedStyle[]; settings: Settings; devices: Device[];
   queue: QueueItem[]; builds: Build[]; version: string; platform: string };
-export type FontOption = { label: string; value: string };
+export type FontFaceInfo = { index: number; family: string; label: string; group: [string, boolean, number]; weight: number; range: [number, number] | null };
+export type FontOption = { label: string; value: string; faces?: FontFaceInfo[] };
 /** box：图层在场景里的范围（0～1，左上为原点，[x0, y0, x1, y1]），无法确定时为 null */
 export type SourceLayer = { id: string; name: string; kind: string; visible: boolean; x: number; y: number; text: string; color: string; font?: string; alpha: number; fontsize: number;
   box?: [number, number, number, number] | null;
@@ -61,7 +62,7 @@ export type SceneLayer = { id: string | number; name?: string; asset: string; vi
   /** 随时段变化：一天内（分钟）的透明度关键点 */
   time?: number[][] };
 /** pad：字形图片四周为文字效果留出的边距（字形像素），绘制时按排版尺寸向外扩 */
-export type ClockRow = { key: RowKey; size: number; w: number; h: number; y: number; language?: 'zh' | 'en'; nx?: number; ny?: number; visible?: boolean; sourceVisible?: boolean; align?: string;
+export type ClockRow = { fontFace?: FontFaceInfo; key: RowKey; size: number; w: number; h: number; y: number; language?: 'zh' | 'en'; nx?: number; ny?: number; visible?: boolean; sourceVisible?: boolean; align?: string;
   kind?: string; weekdays?: string[]; digits?: string[]; pieces?: { x: number; w: number; digit?: string; asset?: string }[]; hourFormat?: string;
   segments?: Record<string, unknown>[]; digitW?: number; dot?: { asset: string; w: number }; minus?: { asset: string; w: number }; pad?: number };
 export type Clock = { rows: ClockRow[]; assets: string[]; height: number; half_width: number; margin: number; fonts: Record<string, Record<string, unknown>>; warnings?: { key: RowKey; message: string }[] };
@@ -72,7 +73,7 @@ export type Bridge = {
   bootstrap(): Promise<AppState>; refresh(): Promise<AppState>;
   /** 壁纸目录变化后自动重新扫描，推送新的完整状态 */
   onLibrary(callback: (state: AppState) => void): () => void;
-  detail(id: string): Promise<ThemeDetail>; fonts(): Promise<FontOption[]>;
+  detail(id: string): Promise<ThemeDetail>; fonts(file?: string): Promise<FontOption[]>;
   /** 自动保存：界面持有作品状态，主进程只负责落盘 */
   saveProject(id: string, project: Project): Promise<void>;
   livePatch(id: string, project: Project): Promise<LivePatch>;
