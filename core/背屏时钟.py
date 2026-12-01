@@ -13,6 +13,7 @@ import sys
 
 from fontTools.ttLib import TTFont, TTLibError
 from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont
+from 组件图形 import analog_row, hand_angle, meter_row, weather_icon
 
 
 ROLES = ("星期", "日期", "时间")
@@ -190,6 +191,41 @@ def font_index(font_file, prefer=("SC", "CN", "Hans")):
     return 0
 
 
+def face_info(font, index):
+    names = font["name"]
+    family = names.getDebugName(16) or names.getDebugName(1)
+    os2 = font["OS/2"]
+    axes = font["fvar"].axes if "fvar" in font else []
+    weight = next((axis for axis in axes if axis.axisTag == "wght"), None)
+    return {"index": index, "family": family, "label": names.getDebugName(4) or family,
+            "group": [family, bool(os2.fsSelection & 513), os2.usWidthClass],
+            "weight": weight.defaultValue if weight else os2.usWeightClass,
+            "range": [weight.minValue, weight.maxValue] if weight else None}
+
+
+def font_option(value, source):
+    """枚举文件中的实际字面，包括集合里的独立字重。"""
+    with TTFont(source, fontNumber=0, lazy=True) as first:
+        count = getattr(first.reader, "numFonts", 1)
+        faces = [face_info(first, 0)]
+    for index in range(1, count):
+        if hasattr(source, "seek"): source.seek(0)
+        with TTFont(source, fontNumber=index, lazy=True) as font:
+            faces.append(face_info(font, index))
+    return {"value": value, "label": faces[0]["label"], "faces": faces}
+
+
+def apply_weight(font, data, weight):
+    with TTFont(BytesIO(data), fontNumber=font.index, lazy=True) as table:
+        info = face_info(table, font.index)
+        if weight is not None and info["range"]:
+            low, high = info["range"]
+            info["weight"] = min(high, max(low, weight))
+            font.set_variation_by_axes([info["weight"] if axis.axisTag == "wght" else axis.defaultValue
+                                        for axis in table["fvar"].axes])
+    return info
+
+
 def font_coverage(data, index=0):
     """返回字体内名与字符表；无法读取时返回 None。"""
     try:
@@ -275,33 +311,40 @@ def ink_width(font, text):
     return max(1, math.ceil((right-left) / RASTER_SCALE))
 
 
-def glyph_style(font, color, effect):
-    stroke = max(RASTER_SCALE, round(font.size*.05)) if effect=="outline" else 0
-    offset, blur = (round(font.size*.04), font.size*.08) if effect=="shadow" else (0, 0)
-    pad = math.ceil(max(stroke, offset+3*blur)/RASTER_SCALE)
+def glyph_style(font, color, effect, art):
+    outline, shadow = art.get("outline", {}), art.get("shadow", {})
+    scale = RASTER_SCALE
+    stroke = round(outline.get("width", 0)*scale) if outline.get("enabled") else 0
+    distance = shadow.get("distance", 0)*scale
+    blur = shadow.get("blur", 0)*scale
+    opacity = shadow.get("opacity", .45) if shadow.get("enabled") else 0
+    if effect == "outline": stroke = max(scale, round(font.size*.05))
+    if effect == "shadow": distance, blur, opacity = round(font.size*.04), font.size*.08, .45
+    angle = math.radians(shadow.get("angle", 90))
+    dx, dy = round(distance*math.cos(angle)), round(distance*math.sin(angle))
+    pad = math.ceil((stroke + (max(abs(dx), abs(dy)) + 3*blur if opacity else 0))/scale)
     r,g,b = ImageColor.getrgb(color)
     contrast = "black" if .2126*r+.7152*g+.0722*b >= 128 else "white"
-    return pad, stroke, offset, blur, contrast
+    return pad, stroke, outline.get("color") or contrast, dx, dy, blur, opacity, shadow.get("color") or contrast
 
 
 def save_glyph(stage, file, text, font, width, height, bounds, color, style, x):
-    pad, stroke, offset, blur, contrast = style
-    image = Image.new("RGBA", ((width+2*pad)*RASTER_SCALE, (height+2*pad)*RASTER_SCALE))
+    pad, stroke, outline, dx, dy, blur, opacity, shade = style
+    ink = Image.new("RGBA", ((width+2*pad)*RASTER_SCALE, (height+2*pad)*RASTER_SCALE))
     top, bottom = bounds
     x += pad*RASTER_SCALE
-    baseline = (image.height - bottom + top) / 2 - top
-    if blur:
-        shadow = Image.new("L", image.size)
-        ImageDraw.Draw(shadow).text((x, baseline+offset), text, anchor="ls", font=font, fill=255)
-        shadow = shadow.filter(ImageFilter.GaussianBlur(blur)).point(lambda value:round(value*.45))
-        image = Image.new("RGBA", image.size, contrast)
-        image.putalpha(shadow)
-        ink = Image.new("RGBA", image.size)
-    else:
-        ink = image
+    baseline = (ink.height - bottom + top) / 2 - top
     ImageDraw.Draw(ink).text((x, baseline), text, anchor="ls", font=font, fill=color,
-                            stroke_width=stroke, stroke_fill=contrast)
-    if blur:image.alpha_composite(ink)
+                             stroke_width=stroke, stroke_fill=outline)
+    if opacity:
+        mask = Image.new("L", ink.size)
+        mask.paste(ink.getchannel("A"), (dx, dy))
+        if blur: mask = mask.filter(ImageFilter.GaussianBlur(blur))
+        image = Image.new("RGBA", ink.size, shade)
+        image.putalpha(mask.point(lambda alpha: round(alpha*opacity)))
+        image.alpha_composite(ink)
+    else:
+        image = ink
     image.save(stage / file, compress_level=1)
 
 
@@ -320,7 +363,7 @@ def write_text(stage, file, text, font, height, bounds, color, style):
     return width
 
 
-def number_row(stage, font, key, fields, punctuation, color, style):
+def number_row(stage, font, key, fields, punctuation, color, style, spacing=0):
     digits = "0123456789"
     bounds = ink_bounds(font, digits)
     height = math.ceil((bounds[1]-bounds[0]) / RASTER_SCALE)
@@ -331,7 +374,7 @@ def number_row(stage, font, key, fields, punctuation, color, style):
     mark_width = max(3, ink_width(font, punctuation) + 3)
     mark_file = f"assets/clock_{key}_mark.png"
     write_glyph(stage, mark_file, punctuation, font, mark_width, height, bounds, color, style)
-    total = sum(mark_width if field == punctuation else width for field in fields)
+    total = sum(mark_width if field == punctuation else width for field in fields) + (len(fields)-1)*spacing
     pieces = []
     edge = -total / 2
     for field in fields:
@@ -342,8 +385,48 @@ def number_row(stage, font, key, fields, punctuation, color, style):
         else:
             part["digit"] = field
         pieces.append(part)
-        edge += part_width
+        edge += part_width + spacing
     return {"key": key, "w": total, "h": height, "digits": number_files, "pieces": pieces}
+
+
+def time_row(stage, font, color, effect, art, design, seconds):
+    spacing = art.get("spacing", 0)
+    """排好一或两条基线；每个片段记录自己的图集与绘制外框。"""
+    lines = [[]]
+    palettes, assets = {}, []
+    for field, role in (("h", "hour"), ("m", "minute"), ("s", "second")):
+        if field == "s" and not seconds: break
+        setting = design[role]
+        ink, scale = setting["color"] or color, setting["scale"]
+        if ink not in palettes:
+            key = "time" if not palettes else "time_" + role
+            style = glyph_style(font, ink, effect, art)
+            base = number_row(stage, font, key, [":", field+"1", field+"0"], ":", ink, style)
+            palettes[ink] = base, style[0]
+            assets.extend(base["digits"] + [base["pieces"][0]["asset"]])
+        base, pad = palettes[ink]
+        if field == "m" and design["layout"] == "stacked": lines.append([])
+        line = lines[-1]
+        if line:
+            mark = base["pieces"][0]
+            line.append({"asset": mark["asset"], "w": mark["w"]*scale, "h": base["h"]*scale, "pad": pad*scale})
+        for place in ("1", "0"):
+            line.append({"digits": base["digits"], "digit": field+place, "w": base["pieces"][1]["w"]*scale,
+                         "h": base["h"]*scale, "pad": pad*scale})
+    heights = [max(p["h"] for p in line) for line in lines]
+    gap = max(3, round(font.size / RASTER_SCALE * .12))
+    height = sum(heights) + gap * (len(lines)-1)
+    top, width = -height/2, 0
+    for line, h in zip(lines, heights):
+        total = sum(p["w"] for p in line) + spacing*(len(line)-1)
+        edge = -total/2
+        for p in line:
+            p.update(x=edge+p["w"]/2, y=top+h/2)
+            edge += p["w"] + spacing
+        width = max(width, total)
+        top += h + gap
+    return {"key": "time", "w": width, "h": height, "pieces": [p for line in lines for p in line],
+            "digits": assets[:10]}, assets
 
 
 def widget_tokens(key, row):
@@ -383,7 +466,7 @@ def token_glyphs(tokens, language="zh"):
     return "".join(dict.fromkeys(text))
 
 
-def seq_row(stage, font, key, tokens, color, style, language="zh"):
+def seq_row(stage, font, key, tokens, color, style, language="zh", spacing=0):
     """组件行：固定文字、可变位数数字与选项文字依次排列，背屏端按实际数值计算位置。"""
     numbers = [token for token in tokens if token[0] == "n"]
     probe = [token[1] for token in tokens if token[0] == "s" and token[1].strip()]
@@ -397,7 +480,7 @@ def seq_row(stage, font, key, tokens, color, style, language="zh"):
     row = {"key": key, "kind": "seq", "h": height, "segments": []}
     assets = []
     if numbers:
-        width = max(ink_width(font, digit) for digit in "0123456789") + 2
+        width = max(ink_width(font, digit) for digit in "0123456789") + 2 + spacing
         row["digits"] = [f"assets/w_{key}_num_{i}.png" for i in range(10)]
         row["digitW"] = width
         for digit, file in zip("0123456789", row["digits"]):
@@ -416,11 +499,16 @@ def seq_row(stage, font, key, tokens, color, style, language="zh"):
             file = f"assets/w_{key}_s{index}.png"
             row["segments"].append({"t": "s", "asset": file, "w": write_text(stage, file, token[1], font, height, bounds, color, style)})
             assets.append(file)
-        elif token[0] == "c":
+        elif token[0] in ("c","i"):
             choices = field_choices(token[1], language)
             files = [f"assets/w_{key}_c{index}_{i}.png" for i in range(len(choices))]
-            widths = [write_text(stage, file, text, font, height, bounds, color, style)
-                      for file, text in zip(files, choices)]
+            if token[0] == "i":
+                widths = [max(height, 8)] * len(choices)
+                for code,file in enumerate(files):
+                    weather_icon(stage,file,code,widths[code],height,style[0],color)
+            else:
+                widths = [write_text(stage, file, text, font, height, bounds, color, style)
+                          for file, text in zip(files, choices)]
             row["segments"].append({"t": "c", "f": token[1], "src": f"assets/w_{key}_c{index}.png", "assets": files, "ws": widths})
             assets += files
         else:
@@ -451,7 +539,7 @@ def entry_for(selected, key):
     return data, {**record, "选取规则": "跟随时间字体"}
 
 
-def build_clock(stage, config, selected):
+def build_clock(stage, config, selected, on_font=None):
     layout = config.get("时钟排版", {})
     week_language = layout.get("week", {}).get("language", "zh" if config["星期语言"] == "中文" else "en")
     words = WEEK_ZH if week_language == "zh" else WEEK_EN
@@ -466,7 +554,11 @@ def build_clock(stage, config, selected):
         custom = layout.get(key, {})
         language = week_language if key == "week" else custom.get("language", "zh")
         size = int(round(custom.get("size", defaults.get(key, spec["size"]))))
+        graphic = custom.get("graphic", WIDGET_DATA["artDefaults"]["graphic"])
+        mode = graphic.get("mode", "text")
         tokens = None if key in CORE_KEYS else widget_tokens(key, custom)
+        if key == "weather" and mode == "weather":
+            tokens = [("i","wx"),("s"," "),("n","temp",0,1),("s","°")]
         if tokens is not None and not tokens:
             continue
         needed = glyphs[key] if tokens is None else token_glyphs(tokens, language)
@@ -476,6 +568,9 @@ def build_clock(stage, config, selected):
             data = time_data
             source = {name: value for name, value in source.items() if name != "提醒"}
             source["集合序号"] = time_index
+        art = custom.get("art", {})
+        if art.get("face"):
+            source = {**source, "集合序号": art["face"]}
         label = spec["name"]
         font, family, used, notice = resolve_font(data, needed, size, label, source)
         color = ink_color(config, source, key) if key in CORE_KEYS or config.get("时钟颜色", {}).get(key) else time_color or ink_color(config, source, key)
@@ -485,13 +580,21 @@ def build_clock(stage, config, selected):
             warnings.append({"key": key, "message": notice})
         if font is None:
             continue
-        style = glyph_style(font, color, custom.get("effect", "none"))
+        face = apply_weight(font, used, art.get("weight"))
+        if on_font: on_font(key, used, face, color)
+        style = glyph_style(font, color, custom.get("effect", "none"), art)
         if key == "time":
             time_data, time_index = used, font.index
         name = next((role for role, value in ROLE_KEYS.items() if value == key), label)
-        audit[name] = {**source, "字体内名": family, "SHA-256": sha256(used).hexdigest(), "字号": size, "输出文字颜色": color,
+        audit[name] = {**source, "字体内名": family, "SHA-256": sha256(used).hexdigest(), "字号": size, "输出文字颜色": color, "实际字重": face["weight"], "集合序号": font.index,
                        **({"提醒": notice} if notice else {})}
-        if key == "week":
+        if key == "time" and mode == "analog":
+            row, files = analog_row(stage, size, color, graphic, config["显示秒"])
+            assets.extend(files)
+        elif (key == "battery" and mode in {"battery","bar"}) or (key == "goal" and mode == "ring"):
+            row, files = meter_row(stage, key, mode, size, color)
+            assets.extend(files)
+        elif key == "week":
             bounds = ink_bounds(font, words)
             width = max(ink_width(font, text) for text in words) + 2
             height = math.ceil((bounds[1]-bounds[0]) / RASTER_SCALE)
@@ -501,18 +604,24 @@ def build_clock(stage, config, selected):
             row = {"key": "week", "w": width, "h": height, "weekdays": files}
             assets += files
         elif key == "date":
-            row = number_row(stage, font, "date", ["Y3","Y2","Y1","Y0",".","M1","M0",".","D1","D0"], ".", color, style)
+            row = number_row(stage, font, "date", ["Y3","Y2","Y1","Y0",".","M1","M0",".","D1","D0"], ".", color, style, art.get("spacing", 0))
         elif key == "time":
             fields = ["h1","h0",":","m1","m0"] + ([":","s1","s0"] if config["显示秒"] else [])
-            row = number_row(stage, font, "time", fields, ":", color, style)
+            design = custom.get("clockDesign", WIDGET_DATA["artDefaults"]["clockDesign"])
+            if design == WIDGET_DATA["artDefaults"]["clockDesign"]:
+                row = number_row(stage, font, "time", fields, ":", color, style, art.get("spacing", 0))
+            else:
+                row, files = time_row(stage, font, color, custom.get("effect", "none"), art, design, config["显示秒"])
+                assets.extend(files)
             row["hourFormat"] = config.get("时制", "24")
         else:
-            row, files = seq_row(stage, font, key, tokens, color, style, language)
+            row, files = seq_row(stage, font, key, tokens, color, style, language, art.get("spacing", 0))
             assets += files
-        if key in ("date", "time"):
+        if "pieces" in row:
             assets += row["digits"] + [part["asset"] for part in row["pieces"] if "asset" in part]
+        row["fontFace"] = face
         row["size"] = size
-        if style[0]:row["pad"] = style[0]
+        if style[0] and "visual" not in row:row["pad"] = style[0]
         row["language"] = language
         rows.append(row)
     # 三行时钟的默认竖向排布，仅在没有逐行排版时使用。
@@ -531,10 +640,15 @@ def build_clock(stage, config, selected):
         custom = layout.get(row["key"])
         if custom:
             row.update({"nx":custom["x"],"ny":custom["y"],"visible":custom.get("visible",True),"sourceVisible":custom.get("sourceVisible",True),"align":custom.get("align","center")})
-    return {"rows": rows, "sizes": [next((r["size"] for r in rows if r["key"] == k), defaults[k]) for k in CORE_KEYS],
+    plates = [*config.get("组件底板组", [])]
+    for row in rows:
+        plate = layout.get(row["key"], {}).get("art", {}).get("plate")
+        if plate and plate["enabled"]:
+            plates.append({"members": [row["key"]], "plate": plate})
+    return {"rows": rows, "plates": plates, "sizes": [next((r["size"] for r in rows if r["key"] == k), defaults[k]) for k in CORE_KEYS],
             "week_names": list(words), "height": bottom-top,
             "half_width": max(176, max((row["w"] for row in core), default=0)/2), "margin": 12,
-            "assets": assets, "fonts": audit, "warnings": warnings}
+            "assets": list(dict.fromkeys(assets)), "fonts": audit, "warnings": warnings}
 
 
 DIGIT_VARS = {"Y": "year", "M": "month1", "D": "date", "h": "hour24", "m": "minute", "s": "second"}
@@ -557,11 +671,18 @@ def field_values(now, samples):
 
 def row_parts(row, values):
     """与 core/组件绘制.cjs 的 rowParts 相同：返回总宽及各片段 (文件, 相对整行中心的 x, 宽)。"""
+    if "visual" in row:
+        spec = row["visual"]
+        files = spec["assets"]
+        if spec["kind"] == "meter":
+            index = max(0,min(100,math.floor(values[spec["field"]]+.5)))
+            files = [files[index]]
+        return row["w"], [(file,0,row["w"]) for file in files]
     if "weekdays" in row:
         return row["w"], [(row["weekdays"][values["w"]], 0, row["w"])]
     if "segments" not in row:
         fields = {**values, "h": (values["h"] % 12 or 12) if row.get("hourFormat") == "12" else values["h"]}
-        return row["w"], [(part.get("asset") or row["digits"][fields[part["digit"][0]] // 10**int(part["digit"][1]) % 10],
+        return row["w"], [(part.get("asset") or part.get("digits", row["digits"])[fields[part["digit"][0]] // 10**int(part["digit"][1]) % 10],
                            part["x"], part["w"]) for part in row["pieces"]]
     parts, x = [], 0
 
@@ -595,11 +716,19 @@ def row_parts(row, values):
 def draw_clock(canvas, stage, clock, center_x, center_y, unit, samples=None):
     values = field_values(datetime.now().astimezone(), samples)
 
-    def paint(file, x, y, w, h):
+    def paint(file, x, y, w, h, angle=0):
         with Image.open(stage/file) as image:
             bitmap = image.convert("RGBA").resize((max(1,round(w*unit)),max(1,round(h*unit))), Image.Resampling.LANCZOS)
+        if angle: bitmap = bitmap.rotate(-angle, resample=Image.Resampling.BICUBIC)
         canvas.alpha_composite(bitmap, (round(x-bitmap.width/2),round(y-bitmap.height/2)))
 
+    for item in clock.get("decorations", []):
+        w,h = (max(1,round(item[key]*unit)) for key in ("width","height"))
+        with Image.open(stage/item["asset"]) as source:
+            image = source.convert("RGBA").resize((w,h), Image.Resampling.LANCZOS)
+        image.putalpha(image.getchannel("A").point(lambda alpha:round(alpha*item["opacity"])))
+        canvas.alpha_composite(image,(round(item["x"]*canvas.width-w/2),round(item["y"]*canvas.height-h/2)))
+    positioned = []
     for row in clock["rows"]:
         if row.get("visible") is False: continue
         width, parts = row_parts(row, values)
@@ -607,6 +736,25 @@ def draw_clock(canvas, stage, clock, center_x, center_y, unit, samples=None):
         y = row["ny"]*canvas.height if "ny" in row else center_y + row["y"]*unit
         if row.get("align") == "left": cx += width*unit/2
         elif row.get("align") == "right": cx -= width*unit/2
-        margin = 2*row.get("pad", 0)
-        for file, x, w in parts:
-            paint(file, cx + x*unit, y, w+margin, row["h"]+margin)
+        positioned.append((row, parts, cx, y, width))
+    for spec in clock.get("plates", []):
+        plate = spec["plate"]
+        bounds = [(x-w*unit/2, y-row["h"]*unit/2, x+w*unit/2, y+row["h"]*unit/2)
+                  for row, _, x, y, w in positioned if row["key"] in spec["members"]]
+        if not plate["enabled"] or not bounds: continue
+        pad = plate["padding"]*unit
+        x0 = round(min(box[0] for box in bounds)-pad)
+        y0 = round(min(box[1] for box in bounds)-pad)
+        x1 = round(max(box[2] for box in bounds)+pad)
+        y1 = round(max(box[3] for box in bounds)+pad)
+        image = Image.new("RGBA", (x1-x0+1, y1-y0+1))
+        ImageDraw.Draw(image).rounded_rectangle((0, 0, x1-x0, y1-y0), radius=plate["radius"]*unit,
+                                               fill=(*ImageColor.getrgb(plate["color"]), round(255*plate["opacity"])))
+        canvas.alpha_composite(image, (x0, y0))
+    for row, parts, cx, y, _ in positioned:
+        for i, (file, x, w) in enumerate(parts):
+            part = row["pieces"][i] if "pieces" in row else {}
+            margin = 2 * part.get("pad", row.get("pad", 0))
+            hands = row.get("visual", {}).get("hands", [])
+            angle = hand_angle(hands[i-1],values) if hands and i else 0
+            paint(file, cx + x*unit, y + part.get("y", 0)*unit, w+margin, part.get("h", row["h"])+margin, angle)

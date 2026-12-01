@@ -8,7 +8,7 @@ const rowParts: (row:ClockRow, values:Record<string,number>)=>{w:number;parts:{f
 const samples=Object.fromEntries(Object.entries(definitions.fields).filter(([,field])=>'sample' in field).map(([key,field])=>[key,(field as {sample:number}).sample]));
 
 /** live 存在时画面来自实时渲染页：画布透明，只绘制组件与辅助线，并把取景位置同步给下方的渲染层 */
-type Props = { preview: Preview|null; project: Project; device: Device; poster: string; playing: boolean; tilt: boolean; mask: boolean;
+type Props = { sampling: boolean; gradeFilter?: string; preview: Preview|null; project: Project; device: Device; poster: string; playing: boolean; tilt: boolean; mask: boolean;
   /** 选中的组件，可多选（Shift 点选） */
   selection: WidgetKey[]; onSelect:(keys:WidgetKey[])=>void;
   /** 取景与组件位置的修改；key 相同的连续修改合成一步撤销 */
@@ -162,7 +162,7 @@ export function PreviewCanvas(props:Props) {
     let token=0,last=0,lastPaint=0;
     function draw(now:number){
       token=requestAnimationFrame(draw);
-      const {preview,project,device,playing,tilt,mask,selection,layers}=current.current;
+      const {preview,project,device,playing,tilt,mask,selection,layers,sampling}=current.current;
       const node=canvas.current,ctx=node?.getContext('2d');
       if(!preview||!node||!ctx)return;
       const live=current.current.live;
@@ -171,7 +171,7 @@ export function PreviewCanvas(props:Props) {
       if(now-lastPaint<1000/Math.max(15,project.motion.fps))return;const paintDelta=Math.min(100,now-lastPaint);lastPaint=now;
       if(node.width!==device.width)node.width=device.width;if(node.height!==device.height)node.height=device.height;
       const width=node.width,height=node.height,framing=project.framing;
-      ctx.clearRect(0,0,width,height);if(!live){ctx.fillStyle=preview.background??'#111b2b';ctx.fillRect(0,0,width,height);}
+      ctx.clearRect(0,0,width,height);if(!live){ctx.filter=current.current.gradeFilter || 'none';ctx.fillStyle=preview.background??'#111b2b';ctx.fillRect(0,0,width,height);ctx.filter='none';}
       const maximum=Math.max(1,live?.motion??1,...preview.layers.map(l=>l.motion));
       const ax=project.motion.amount*maximum,ay=ax*project.motion.vertical;
       const scale=Math.max(width*(1+2*ax)/preview.width,height*(1+2*ay)/preview.height)*framing.scale;
@@ -205,7 +205,7 @@ export function PreviewCanvas(props:Props) {
         const offset=layer.travel?.length?sample(layer.travel,elapsed.current):[0,0];
         const alpha=(layer.fade?.length?sample(layer.fade,elapsed.current)[0]/255:1)*(layer.time?weightAt(layer.time,minute):1)*at('alpha',1);
         if(alpha<=0)continue;
-        ctx.save();ctx.globalAlpha=alpha;
+        ctx.save();ctx.globalAlpha=alpha;ctx.filter=current.current.gradeFilter || 'none';
         const x=layer.x+offset[0]+at('dx',0),y=layer.y+offset[1]+at('dy',0),rotation=layer.rotation+at('rot',0);
         ctx.translate(left+(framing.flip?preview.width-x:x)*scale+motion.current.x*width*project.motion.amount*layer.motion,
           top+y*scale+motion.current.y*height*project.motion.amount*layer.motion*project.motion.vertical);
@@ -216,22 +216,29 @@ export function PreviewCanvas(props:Props) {
         ctx.drawImage(image,-layer.w*scale/2,-layer.h*scale/2,layer.w*scale,layer.h*scale);
         ctx.restore();
       }
+      node.dataset.sampling=String(sampling);
+      if (sampling) return;
       if(layers?.selected&&!tilt){
         const box=layerBox(layers.items.find(item=>item.id===layers.selected),preview,framing.flip);
         if(box){ctx.save();ctx.strokeStyle='rgba(92,139,255,.95)';ctx.lineWidth=2;ctx.setLineDash([7,5]);ctx.strokeRect(box.x,box.y,box.w,box.h);ctx.restore();}
       }
       boxes.current=[];
+      const plateUnit = Math.min(width/976,height/596);
+      if (preview.clock?.decorations) widgets.paintDecorations(ctx,glyphs.current,preview.clock.decorations,width,height,plateUnit);
       if(preview.clock&&project.showWidgets){
-        const values=widgets.values(moment,samples);
+        const values=widgets.values(moment,samples), drawings: (() => void)[] = [];
         for(const row of preview.clock.rows){
           const setting=project.widgets.find(item=>item.key===row.key);if(!setting||row.sourceVisible===false)continue;
-          const parts=rowParts({...row,language:setting.language},values),unit=Math.min(width/976,height/596)*setting.size/row.size,pad=row.pad||0;
+          const parts=rowParts(row,values),unit=plateUnit*setting.size/row.size;
           let x=setting.x*width;const y=setting.y*height;
           if(setting.align==='left')x+=parts.w*unit/2;if(setting.align==='right')x-=parts.w*unit/2;
-          const paint=(file:string|undefined,px:number,w:number)=>{const image=file?glyphs.current.get(file):null;if(image)ctx.drawImage(image,px-(w/2+pad)*unit,y-(row.h/2+pad)*unit,(w+2*pad)*unit,(row.h+2*pad)*unit);};
-          for(const part of parts.parts)paint(part.file,x+part.x*unit,part.w);
+          drawings.push(() => widgets.paintRow(ctx,glyphs.current,row,parts,x,y,unit));
           const box={key:row.key,x:x-parts.w*unit/2,y:y-row.h*unit/2,w:parts.w*unit,h:row.h*unit};boxes.current.push(box);
-          if(selection.includes(row.key)&&!tilt&&!layers){ctx.save();ctx.strokeStyle='rgba(255,255,255,.9)';ctx.lineWidth=1.5;ctx.setLineDash([5,4]);ctx.strokeRect(box.x-9,box.y-8,box.w+18,box.h+16);ctx.setLineDash([]);ctx.fillStyle='#ffffff';for(const dx of [-9,box.w+9])for(const dy of [-8,box.h+8]){ctx.beginPath();ctx.arc(box.x+dx,box.y+dy,3,0,Math.PI*2);ctx.fill();}ctx.restore();}
+        }
+        widgets.paintPlates(ctx, [...project.plateGroups, ...project.widgets.map(item => ({members:[item.key], plate:item.art.plate}))], boxes.current, plateUnit);
+        for (const draw of drawings) draw();
+        for (const box of boxes.current) {
+          if(selection.includes(box.key)&&!tilt&&!layers){ctx.save();ctx.strokeStyle='rgba(255,255,255,.9)';ctx.lineWidth=1.5;ctx.setLineDash([5,4]);ctx.strokeRect(box.x-9,box.y-8,box.w+18,box.h+16);ctx.setLineDash([]);ctx.fillStyle='#ffffff';for(const dx of [-9,box.w+9])for(const dy of [-8,box.h+8]){ctx.beginPath();ctx.arc(box.x+dx,box.y+dy,3,0,Math.PI*2);ctx.fill();}ctx.restore();}
         }
       }
       if(mask){if(maskCache.current?.id!==device.id)maskCache.current={id:device.id,image:cameraMask(device)};ctx.drawImage(maskCache.current.image,0,0);}

@@ -350,11 +350,17 @@ def inspect_theme(request):
     for obj in scene["objects"]:
         name=clockwork.theme_value(obj.get("font"),props)
         if isinstance(name,str) and name.strip():font_paths.add(name)
+    font_suffixes = {".otf", ".ttf", ".ttc"}
+    if isinstance(pkg.original, converter.Package):
+        font_paths.update(name for name in pkg.original.entries if Path(name).suffix.lower() in font_suffixes)
+    else:
+        font_paths.update(path.relative_to(pkg.original.path.parent).as_posix() for path in pkg.original.path.parent.rglob("*")
+                          if path.suffix.lower() in font_suffixes)
     fonts = []
     for name in sorted(font_paths):
         try:
-            if pkg.has(name):fonts.append({"value": "theme:" + name, "label": font_name(pkg.read(name), Path(name).stem)})
-        except ValueError:pass
+            if pkg.has(name): fonts.append(clockwork.font_option("theme:" + name, BytesIO(pkg.read(name))))
+        except (ValueError, OSError, clockwork.TTLibError, KeyError): pass
     selected = clockwork.select_fonts(pkg, scene["objects"], worlds, props)
     has_clock = any(role_fonts.values())
     font_issue = "；".join(dict.fromkeys(record["提醒"] for _,record in selected.values() if record.get("提醒")))
@@ -466,6 +472,9 @@ def config_for(project, device):
         widget = widgets.get(key, {})
         defaults = {field:spec[field] for field in ("x","y","size","align")}
         defaults.update(label=True,language="en" if key=="week" else "zh",effect="none")
+        art_defaults = clockwork.WIDGET_DATA["artDefaults"]
+        defaults.update(art=art_defaults["art"], graphic=art_defaults["graphic"])
+        if key == "time": defaults["clockDesign"] = art_defaults["clockDesign"]
         if key=="text":defaults["text"]=spec["sample"]
         rows[key] = {"visible":project["showWidgets"] and key in widgets,
                      **{field:widget.get(field,value) for field,value in defaults.items()}}
@@ -473,11 +482,13 @@ def config_for(project, device):
     c.update({"预览宽度": device["width"], "预览高度": device["height"], "画面缩放": framing["scale"],
               "横向取景": framing["x"], "纵向取景": framing["y"], "避让左侧比例": device.get("safeLeft",.3),
               "水平翻转": framing.get("flip",False), "镜头": deepcopy(device.get("camera")), "屏幕圆角": device.get("cornerRadius",0),
-              "显示秒": time.get("seconds",False), "星期语言": "中文" if rows["week"]["language"]=="zh" else "英文",
+              "显示秒": rows["time"]["visible"] and time.get("seconds",False), "星期语言": "中文" if rows["week"]["language"]=="zh" else "英文",
               "时制": time.get("hourFormat","auto"), "机型": device["name"],
               "感应幅度": motion.get("amount",.02), "感应灵敏度": motion.get("sensitivity",4),
               "平滑系数": motion.get("smoothing",.16), "纵向感应比例": motion.get("vertical",.3),
               "帧率": motion.get("fps",30), "时钟排版": rows,
+              "画面调色": project.get("grade", clockwork.WIDGET_DATA["artDefaults"]["grade"]),
+              "组件底板组": project.get("plateGroups", []), "装饰图层": project.get("decorations", []),
               "视频音量": project.get("properties",{}).get("__videoVolume",0),
               "时钟颜色": {key:widget.get("color","") for key,widget in widgets.items()},
               "导出画质": project.get("export",{}).get("quality","standard")})
@@ -700,9 +711,11 @@ def selected_clock_fonts(theme,project):
 
 
 def prepare_clock(request,config):
-    if not request["project"]["showWidgets"]: return None,None
     theme,project = request["theme"],request["project"]
-    selected = selected_clock_fonts(theme,project)
+    show_widgets = project["showWidgets"]
+    decorations = config["装饰图层"]
+    if not show_widgets and not decorations: return None,None
+    selected = selected_clock_fonts(theme,project) if show_widgets else {}
     auto_format = config["时制"]=="auto"
     if auto_format:config["时制"]="24"
     if theme["type"]=="scene" and flat_scene(theme):
@@ -727,7 +740,19 @@ def prepare_clock(request,config):
                     elif hour_match and datetime.now().hour>12 and int(hour_match[1])==datetime.now().hour%12:config["时制"]="12"
                     elif re.search(r'\b[AP]M\b',visible_text,re.I):config["时制"]="12"
                     else:config["时制"]="24"
-    key = digest({"version":CACHE_VERSION,"font":{k:sha256(x[0]).hexdigest() if x[0] else None for k,x in selected.items()},
+    if request.get("operation") == "save-style-font":
+        data = {}
+        def save_font(key, used, face, color):
+            if key != request["widgetKey"]: return
+            Path(request["outputFont"]).write_bytes(used)
+            data.update(face=face, color=color)
+        with tempfile.TemporaryDirectory(prefix="style-", dir=request["scratchRoot"]) as temp:
+            stage = Path(temp)
+            (stage/"assets").mkdir()
+            clockwork.build_clock(stage, config, selected, on_font=save_font)
+        if not data: raise converter.ConversionError("没有可保存的组件字体。")
+        return data
+    key = digest({"version":CACHE_VERSION,"showWidgets":show_widgets,"font":{k:sha256(x[0]).hexdigest() if x[0] else None for k,x in selected.items()},
                   "sources":[x[1] for x in selected.values()],"config":{k:v for k,v in config.items() if k!="组件示例"}})
     root = Path(request["cacheRoot"])/"clocks"/key
     file = root/"字形.json"
@@ -735,7 +760,12 @@ def prepare_clock(request,config):
     root.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="clock-",dir=request["scratchRoot"]) as temp:
         stage=Path(temp)/"data"; (stage/"assets").mkdir(parents=True)
-        clock = clockwork.build_clock(stage,config,selected)
+        clock = clockwork.build_clock(stage,config,selected) if show_widgets else {
+            "rows":[], "assets":[], "fonts":{}, "height":1, "half_width":176, "margin":12}
+        if decorations:
+            from 装饰图层 import decoration_assets
+            clock["decorations"] = decoration_assets(stage, decorations, config)
+            clock["assets"].extend(item["asset"] for item in clock["decorations"])
         atomic_json(stage/"字形.json",clock)
         commit_cache(stage,root,"字形.json")
     return root,clock
@@ -793,13 +823,17 @@ def export(request):
         event("压缩资源",90)
         from 画质压缩 import fit_layers
         compression = fit_layers(stage,layers,payload["config"],payload["width"],payload["height"],mirror)
+        from 画面调色 import color_matrix, grade_background
+        matrix = color_matrix(payload["config"]["画面调色"])
+        background = payload.get("background", "#061633")
+        if matrix is not None: background = grade_background(background, matrix)
         event("生成背屏包",94)
         for layer in layers:
             with Image.open(stage/layer["asset"]) as im:layer["image"] = im.convert("RGBA")
         try:
             package,report = converter.write_product(stage,payload["width"],payload["height"],layers,payload["config"],
                 request["theme"]["title"],payload["restored"],payload["notes"],payload["details"],request["theme"]["type"],
-                payload["clock"],payload.get("background","#061633"),package=writing)
+                payload["clock"],background,package=writing)
             report["未迁移及注意事项"]=list(dict.fromkeys([*report["未迁移及注意事项"],*request.get("notes",[])]))
             report.update({"目标":device,"输出尺寸":[request["device"]["width"],request["device"]["height"]],
                            "壁纸设置":project.get("properties",{}),"排版":{key:project[key] for key in ("framing","showWidgets","widgets")}})
@@ -842,25 +876,18 @@ def mirror_layers(stage,layers,width):
     return videos
 
 
-def list_fonts():
-    if sys.platform == "win32":
-        roots = [Path(os.environ.get("WINDIR","C:/Windows"))/"Fonts",Path(os.environ.get("LOCALAPPDATA",""))/"Microsoft/Windows/Fonts"]
-    else:
-        roots = [Path("/usr/share/fonts"),Path.home()/".fonts",Path.home()/".local/share/fonts"]
-    fonts,seen = [],set()
-    for root in roots:
-        if not root.is_dir():continue
-        for path in root.rglob("*"):
-            if path.suffix.lower() not in {".ttf",".otf",".ttc"}:continue
-            key = str(path.resolve())
-            if key in seen:continue
-            seen.add(key)
-            try:
-                with TTFont(path,fontNumber=0,lazy=True) as font:
-                    label = font["name"].getDebugName(4) or path.stem
-                fonts.append({"value":str(path),"label":label})
-            except Exception:pass
-    return sorted(fonts,key=lambda x:x["label"].casefold())
+def list_fonts(folder=None):
+    paths = (Path(folder).iterdir() if folder else
+             (file for root in clockwork.system_font_dirs() for file in root.rglob("*")))
+    fonts, seen = [], set()
+    for path in paths:
+        if path.suffix.lower() not in {".ttf", ".otf", ".ttc"} or path in seen: continue
+        seen.add(path)
+        try:
+            fonts.append(clockwork.font_option(str(path), path))
+        except (OSError, clockwork.TTLibError, ValueError, KeyError):
+            continue
+    return sorted(fonts, key=lambda option: option["label"].casefold())
 
 
 def main():
@@ -868,7 +895,7 @@ def main():
         if hasattr(stream,"reconfigure"):stream.reconfigure(encoding="utf-8")
     request = json.loads(sys.stdin.readline())
     operation = request.get("operation")
-    if operation in {"preview","motion-preview","export","clock"}:
+    if operation in {"preview","motion-preview","export","clock","save-style-font"}:
         Path(request["cacheRoot"]).mkdir(parents=True,exist_ok=True)
         Path(request["scratchRoot"]).mkdir(parents=True,exist_ok=True)
     if operation == "script-input":
@@ -879,13 +906,14 @@ def main():
     elif operation == "layer-thumbnails": result = layer_thumbnails(request)
     elif operation == "layer-plans":
         result = [layer_plan({**request,"theme":{**request["theme"],"resolvedScene":scene}}) for scene in request["scenes"]]
-    elif operation == "fonts": result = list_fonts()
+    elif operation == "fonts": result = list_fonts(request.get("folder"))
     elif operation == "ffmpeg":
         import imageio_ffmpeg
         result = {"path": imageio_ffmpeg.get_ffmpeg_exe()}
     elif operation == "preview": result = prepare(request,fast=True)
     elif operation == "motion-preview": result = prepare(request)
     elif operation == "export": result = export(request)
+    elif operation == "save-style-font": result = prepare_clock(request, config_for(request["project"],request["device"]))
     elif operation == "clock":
         config=config_for(request["project"],request["device"])
         root,clock=prepare_clock(request,config)

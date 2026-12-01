@@ -1,8 +1,9 @@
 // 编辑器左侧：模式与时段开关、手机画面（实时渲染层 + 画布）、工具条、提示。
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pause, Play, Move, MousePointer2, ScanEye, Clock3, RotateCcw, Music, Layers, Clapperboard, LoaderCircle, TriangleAlert, MonitorSmartphone, Info } from 'lucide-react';
 import type { Device, Project, SourceLayer, Theme, ThemeDetail, WidgetKey } from '../types';
 import { LiveStage, type LiveStageHandle } from '../LiveStage';
+import { gradeMatrix } from "./GradeControls";
 import { PreviewCanvas } from '../PreviewCanvas';
 import { Glass } from '../appearance';
 import { Segmented } from '../ui';
@@ -36,6 +37,10 @@ function useAudioPreview(url: string, playing: boolean, send: (left: number[], r
 const clockText = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 
 type Props = {
+  rawGrade: boolean;
+  screen: React.RefObject<HTMLDivElement|null>;
+  sampling: 'pick'|'palette'|null;
+  onSample: (point:{x:number;y:number})=>void;
   theme: Theme; data: ThemeDetail | null; project: Project | null; device: Device; loadError: string;
   mode: 'full' | 'native'; switchable: boolean; liveView: boolean; onMode: (mode: 'layers' | 'record') => void;
   timeVariation: boolean; onTimeVariation: (on: boolean) => void;
@@ -51,9 +56,16 @@ type Props = {
 
 export function Stage(props: Props) {
   const { theme, data, project, device, mode, liveView, preview } = props;
-  const live = useRef<LiveStageHandle>(null), screen = useRef<HTMLDivElement>(null), notesButton = useRef<HTMLButtonElement>(null);
+  const screen = props.screen;
+  const live = useRef<LiveStageHandle>(null), notesButton = useRef<HTMLButtonElement>(null);
   const [dpr, setDpr] = useState(0), [canvasReady, setCanvasReady] = useState(false), [loadMs, setLoadMs] = useState(0);
   const [audioUrl, setAudioUrl] = useState(''), [notesOpen, setNotesOpen] = useState(false);
+  const matrix = useMemo(() => project && !props.rawGrade ? gradeMatrix(project.grade) : null, [project?.grade, props.rawGrade]);
+  const gradeFilter = useMemo(() => {
+    if (!matrix) return undefined;
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter id="grade" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="' + matrix.join(' ') + '"/></filter></svg>';
+    return 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '#grade")';
+  }, [matrix]);
   const application = theme.type === 'application';
   // 渲染分辨率与目标机型像素对齐，打开时计算一次；之后窗口缩放不再改倍率，避免实时画面整体重载。
   useEffect(() => {
@@ -92,20 +104,26 @@ export function Stage(props: Props) {
       <div className="device-chip" title="机型在设置中更换"><MonitorSmartphone size={14}/><span>{device.name}</span><small>{device.width} × {device.height}</small></div>
     </div>
     <div className="preview-stage"><div className="device-frame" style={{ '--screen-ratio': device.width / device.height } as React.CSSProperties}>
-      <div className="screen" ref={screen} style={{ borderRadius: `${device.cornerRadius / device.width * 100}% / ${device.cornerRadius / device.height * 100}%` }}>
+      <div className={'screen'+(props.sampling==='pick'?' sampling-color':'')} ref={screen} onPointerDownCapture={event=>{
+        if (!props.sampling) return;
+        event.stopPropagation();
+        if (props.sampling==='pick') props.onSample({x:event.clientX,y:event.clientY});
+      }} style={{ borderRadius: `${device.cornerRadius / device.width * 100}% / ${device.cornerRadius / device.height * 100}%` }}>
+        <div style={{position:'absolute', inset:0, filter:liveView && !application ? undefined : gradeFilter}}>
         <div className={`screen-poster ${ready ? 'hidden' : ''}`} style={{ backgroundImage: `url("${theme.preview}")` }}/>
-        {liveView && data && project && !application && <LiveStage ref={live} renderer={data.live.renderer} playing={props.playing} minute={timed ? props.minute : null}
+        {liveView && data && project && !application && <LiveStage ref={live} grade={matrix} renderer={data.live.renderer} playing={props.playing} minute={timed ? props.minute : null}
           load={preview.patch && dpr ? { theme: data.live.theme, properties: project.properties, patch: preview.patch, playing: props.playing, dpr } : null}
           onReady={(info, ms) => { preview.setLiveReady(true); preview.setLiveInfo(info); preview.setBusy(false); setLoadMs(ms); }} onError={message => { preview.setBusy(false); preview.setError(message); }}
           onDiagnostic={preview.addDiagnostic}/>}
         {mode === 'full' && application && <div className="live-frame live-poster" data-live-frame="" style={{ backgroundImage: `url("${theme.preview}")` }}/>}
-        {project && <PreviewCanvas preview={preview.preview} project={project} device={device} poster="" playing={props.playing} tilt={props.tilt} mask={props.mask}
+        </div>
+        {project && <PreviewCanvas sampling={Boolean(props.sampling)} gradeFilter={gradeFilter} preview={preview.preview} project={project} device={device} poster="" playing={props.playing} tilt={props.tilt} mask={props.mask}
           selection={props.selection} onSelect={props.onSelect} onUpdate={props.onUpdate} minute={props.minute} layers={props.layers}
           live={liveView ? { ready: preview.liveReady || application, layered: mode === 'native', motion: preview.liveInfo?.maxMotion ?? 1, parallax: (x, y) => live.current?.parallax(x, y) } : undefined}
           onError={message => { preview.setBusy(false); preview.setError(message); }}
           onReady={() => { setCanvasReady(true); preview.setBusy(false); preview.requestMotion(); }}/>}
-        {!error && (preview.busy || preview.enhancing) && <div className="preview-status"><LoaderCircle size={13} className="spin"/>{preview.busy ? preview.phase : '正在更新预览'}</div>}
-        <div className="preview-badge" data-load-ms={loadMs || undefined}>{badge} · {device.width}×{device.height}</div>
+        {!props.sampling && !error && (preview.busy || preview.enhancing) && <div className="preview-status"><LoaderCircle size={13} className="spin"/>{preview.busy ? preview.phase : '正在更新预览'}</div>}
+        {!props.sampling && <div className="preview-badge" data-load-ms={loadMs || undefined}>{badge} · {device.width}×{device.height}</div>}
       </div>
     </div></div>
     <Glass className="preview-tools"><div>

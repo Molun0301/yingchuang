@@ -43,12 +43,19 @@
    * 单位为字形像素，调用方再乘以缩放。
    */
   function rowParts(row, v) {
+    if (row.visual) {
+      const { kind, assets, field, hands } = row.visual;
+      const layout = file => ({file, x:0, w:row.w});
+      if (kind === 'meter') return {w:row.w, parts:[layout(assets[Math.max(0,Math.min(100,Math.floor(v[field]+.5)))])]};
+      const angles = {h:(v.h%12+v.m/60)*30, m:v.m*6, s:v.s*6};
+      return {w:row.w, parts:[layout(assets[0]),...hands.map((hand,index)=>({...layout(assets[index+1]),rotation:angles[hand]}))]};
+    }
     if (row.weekdays) return { w: row.w, parts: [{ file: row.weekdays[v.w], x: 0, w: row.w }] };
     if (!row.segments) {
       const hour = row.hourFormat === '12' ? (v.h % 12 || 12) : v.h;
       const fields = { ...v, h: hour };
       return { w: row.w, parts: row.pieces.map(part => ({
-        file: part.asset || row.digits[Math.floor(fields[part.digit[0]] / (10 ** Number(part.digit[1]))) % 10], x: part.x, w: part.w })) };
+        file: part.asset || (part.digits || row.digits)[Math.floor(fields[part.digit[0]] / (10 ** Number(part.digit[1]))) % 10], x: part.x, w: part.w })) };
     }
     const parts = [];
     let x = 0;
@@ -75,7 +82,55 @@
     return { w: x, parts };
   }
 
-  const api = { lunar, values, rowParts, widgetText };
+  function paintRow(ctx, images, row, layout, x, y, unit) {
+    for (const [index, part] of layout.parts.entries()) {
+      const source = row.pieces?.[index], image = images.get(part.file);
+      if (!image) continue;
+      const pad = source?.pad ?? row.pad ?? 0;
+      const w = (part.w + 2*pad)*unit, h = ((source?.h ?? row.h) + 2*pad)*unit;
+      if (part.rotation) {
+        ctx.save();
+        ctx.translate(x,y);
+        ctx.rotate(part.rotation*Math.PI/180);
+        ctx.drawImage(image,-w/2,-h/2,w,h);
+        ctx.restore();
+      } else ctx.drawImage(image, x + part.x*unit - w/2, y + (source?.y || 0)*unit - h/2, w, h);
+    }
+  }
+
+  function paintPlates(ctx, specs, rows, unit) {
+    for (const { members, plate } of specs) {
+      if (!plate.enabled) continue;
+      const boxes = rows.filter(box => members.includes(box.key));
+      if (!boxes.length) continue;
+      const padding = plate.padding * unit;
+      const left = Math.min(...boxes.map(box => box.x)) - padding;
+      const top = Math.min(...boxes.map(box => box.y)) - padding;
+      const right = Math.max(...boxes.map(box => box.x + box.w)) + padding;
+      const bottom = Math.max(...boxes.map(box => box.y + box.h)) + padding;
+      ctx.save();
+      ctx.fillStyle = plate.color;
+      ctx.globalAlpha = plate.opacity;
+      ctx.beginPath();
+      ctx.roundRect(left, top, right - left, bottom - top, plate.radius * unit);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function paintDecorations(ctx, images, decorations, width, height, unit) {
+    for (const item of decorations) {
+      const image = images.get(item.asset);
+      if (!image) continue;
+      const w = item.width*unit, h = item.height*unit;
+      ctx.save();
+      ctx.globalAlpha = item.opacity;
+      ctx.drawImage(image,item.x*width-w/2,item.y*height-h/2,w,h);
+      ctx.restore();
+    }
+  }
+
+  const api = { lunar, values, rowParts, widgetText, paintRow, paintPlates, paintDecorations };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.YingchuangWidgets = api;
 })(globalThis);

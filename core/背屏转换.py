@@ -592,15 +592,16 @@ def clock_geometry(config, layout, width, height):
     return center, height/2, unit
 
 
-def add_widget(line,row):
+def add_widget(line, row, variables_parent=None):
     """逐片段计算实际宽度，数字位数变化时整行仍按所选方向对齐。"""
     from 背屏时钟 import FIELDS
+    parent = line if variables_parent is None else variables_parent
     widths,parts=[],[]
     for index,seg in enumerate(row["segments"]):
         prefix=f"yc_{row['key']}_{index}"
         def var(suffix,expression):
             name=prefix+"_"+suffix
-            element(line,"Var",name=name,expression=expression)
+            element(parent,"Var",name=name,expression=expression)
             return "#"+name
         if seg["t"]=="s":
             width=number(seg["w"]);parts.append((seg,None,None))
@@ -623,7 +624,7 @@ def add_widget(line,row):
             parts.append((seg,(units,whole,count,negative),None))
         widths.append(width)
     total=f"yc_{row['key']}_W"
-    element(line,"Var",name=total,expression="+".join(widths))
+    element(parent,"Var",name=total,expression="+".join(widths))
     edge="0" if row.get("align")=="left" else f"-#{total}" if row.get("align")=="right" else f"-#{total}/2"
     margin=2*row.get("pad",0)
     align={"h":f"{row['h']+margin}*#clock_unit","align":"center","alignV":"center","antiAlias":"true"}
@@ -654,10 +655,52 @@ def add_widget(line,row):
         edge+=f"+{width}"
 
 
+def add_plates(root, specs, rows):
+    def extreme(op, values):
+        result = values[0]
+        for value in values[1:]:
+            result = f"{op}({result},{value})"
+        return result
+
+    for spec in specs:
+        plate = spec["plate"]
+        boxes = [rows[key] for key in spec["members"] if key in rows]
+        if not plate["enabled"] or not boxes: continue
+        left, top, right, bottom = [extreme(op, [box[i] for box in boxes])
+                                    for i, op in enumerate(("min", "min", "max", "max"))]
+        pad = f"{number(plate['padding'])}*#clock_unit"
+        w, h = f"({right})-({left})+2*{pad}", f"({bottom})-({top})+2*{pad}"
+        radius = f"min({number(plate['radius'])}*#clock_unit,min(({w})/2,({h})/2))"
+        element(root, "Rectangle", x=f"({left})-{pad}", y=f"({top})-{pad}", w=w, h=h,
+                fillColor=plate["color"], alpha=round(plate["opacity"]*255), cornerRadiusExp=f"{radius},{radius}")
+
+
+def add_graphic(line, row):
+    from 背屏时钟 import FIELDS
+    from 组件图形 import HAND_EXPRESSIONS
+    spec = row["visual"]
+    align = {"align":"center", "alignV":"center", "antiAlias":"true",
+             "w":f"{number(row['w'])}*#clock_unit", "h":f"{number(row['h'])}*#clock_unit"}
+    if spec["kind"]=="meter":
+        value=FIELDS[spec["field"]]["maml"]
+        element(line,"Image",src=spec["src"],srcid=f"max(0,min(100,int({value}+0.5)))",**align)
+    else:
+        element(line,"Image",src=spec["assets"][0],**align)
+        pivot=f"{number(row['w']/2)}*#clock_unit"
+        for src,hand in zip(spec["assets"][1:],spec["hands"]):
+            element(line,"Image",src=src,rotation=HAND_EXPRESSIONS[hand],pivotX=pivot,pivotY=pivot,**align)
+
+
 def add_clock(root, layout, config):
     from 背屏时钟 import digit_expression
     if config.get("时钟排版"):
         element(root, "Var", name="clock_unit", expression="min(#view_width/976,#view_height/596)")
+        for item in layout.get("decorations", []):
+            element(root, "Image", src=item["asset"], x=f"#view_width*{number(item['x'])}", y=f"#view_height*{number(item['y'])}",
+                    w=f"{number(item['width'])}*#clock_unit", h=f"{number(item['height'])}*#clock_unit",
+                    align="center", alignV="center", alpha=round(item["opacity"]*255), antiAlias="true")
+        plates = [spec for spec in layout.get("plates", []) if spec["plate"]["enabled"]]
+        lines, boxes = [], {}
         for row in layout["rows"]:
             if row.get("visible") is False: continue
             key = row["key"]
@@ -665,9 +708,20 @@ def add_clock(root, layout, config):
             if "segments" not in row:
                 if row.get("align") == "left": x += f"+{number(row['w']/2)}*#clock_unit"
                 elif row.get("align") == "right": x += f"-{number(row['w']/2)}*#clock_unit"
-            line = element(root, "Group", name=f"clock_{key}", x=x, y=f"#view_height*{number(row['ny'])}")
+            y = f"#view_height*{number(row['ny'])}"
+            line = ET.Element("Group", name=f"clock_{key}", x=x, y=y)
+            lines.append(line)
+            width = f"#yc_{key}_W" if "segments" in row else number(row["w"])
+            anchor = f"#view_width*{number(row['nx'])}"
+            shift = {"left": "0", "right": "1", "center": "0.5"}[row.get("align", "center")]
+            left = f"{anchor}-({width})*{shift}*#clock_unit"
+            half = f"{number(row['h']/2)}*#clock_unit"
+            boxes[key] = (left, f"{y}-{half}", f"{left}+({width})*#clock_unit", f"{y}+{half}")
+            if "visual" in row:
+                add_graphic(line,row)
+                continue
             if "segments" in row:
-                add_widget(line,row)
+                add_widget(line, row, root if plates else None)
                 continue
             margin = 2*row.get("pad",0)
             align = {"h": f"{row['h']+margin}*#clock_unit", "align": "center", "alignV": "center", "antiAlias": "true"}
@@ -678,8 +732,14 @@ def add_clock(root, layout, config):
                 expression = digit_expression(part["digit"]) if "digit" in part else None
                 if expression and row.get("hourFormat") == "12":
                     expression = expression.replace("#hour24", "ifelse(eq(#hour24%12,0),12,#hour24%12)")
-                attrs = {"src":part["asset"]} if "asset" in part else {"src":f"assets/clock_{key}_num.png","srcid":expression}
-                element(line,"Image",x=f"{number(part['x'])}*#clock_unit",y="0",w=f"{part['w']+margin}*#clock_unit",**attrs,**align)
+                attrs = {"src":part["asset"]} if "asset" in part else {
+                    "src": part.get("digits",row["digits"])[0].rsplit("_",1)[0]+".png", "srcid": expression}
+                pad = 2*part.get("pad", row.get("pad",0))
+                size = {**align, "h":f"{number(part.get('h', row['h'])+pad)}*#clock_unit"}
+                element(line,"Image",x=f"{number(part['x'])}*#clock_unit",y=f"{number(part.get('y',0))}*#clock_unit",
+                        w=f"{number(part['w']+pad)}*#clock_unit",**attrs,**size)
+        add_plates(root, plates, boxes)
+        root.extend(lines)
         return
     margin, half_width = layout["margin"], layout["half_width"]
     left = f"#view_width*{number(config['避让左侧比例'])}"
@@ -710,6 +770,8 @@ def make_manifest(sw, sh, layers, c, clock=None, background="#061633"):
     from 背屏时钟 import FIELDS
     fields={seg["f"] for row in (clock or {}).get("rows",[]) if row.get("visible") is not False
             for seg in row.get("segments",[]) if "f" in seg}
+    fields.update(row["visual"]["field"] for row in (clock or {}).get("rows",[])
+                  if row.get("visible") is not False and row.get("visual",{}).get("kind")=="meter")
     sources={FIELDS[field].get("source") for field in fields}
     root = ET.Element("Widget", version="2", screenWidth=str(int(c.get("预览宽度",1080))), scaleByDensity="false",
                       frameRate=str(int(c["帧率"])), useVariableUpdater=("Battery," if "bat" in fields else "")+("DateTime.Second" if c["显示秒"] else "DateTime.Minute"))
@@ -986,7 +1048,7 @@ def write_product(stage, sw, sh, layers, config, name, restored, notes, details,
     (stage/"manifest.xml").write_bytes(manifest)
     title=name+(" · 动效背屏" if restored else " · 感应背屏")
     description="支持分层视差和点击居中。"
-    if clock is not None:
+    if clock and clock["rows"]:
         description="自定义星期、日期和时间排版。"+description
     if restored:
         description+=" 动效包括"+ "、".join(restored[:10])+"。"
@@ -1018,7 +1080,7 @@ def write_product(stage, sw, sh, layers, config, name, restored, notes, details,
     notes=[*notes,*[warning["message"] for warning in (clock or {}).get("warnings",[])]]
     report={"壁纸":name,"输入类型":source_type,"结果":"已生成，未做手机验收","图层数量":len(layers),
             "恢复效果":restored,"效果详情":details,"未迁移及注意事项":list(dict.fromkeys(notes)),
-            "目标":"小米 18 Pro Max，RearEye 导入包","时钟":"按编辑器排版" if clock else "未添加",
+            "目标":"小米 18 Pro Max，RearEye 导入包","时钟":"按编辑器排版" if clock and clock["rows"] else "未添加",
             "字体来源":clock["fonts"] if clock else {}, "配置":config}
     (stage/"转换报告.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     (stage/"配置.json").write_text(json.dumps(config,ensure_ascii=False,indent=2),encoding="utf-8")

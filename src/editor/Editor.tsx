@@ -7,6 +7,7 @@ import { Segmented, TypeIcon, typeNames, type ToastKind } from '../ui';
 import { model } from './model';
 import { useProject } from './useProject';
 import { cleanError, usePreview } from './usePreview';
+import { readPreviewColors } from "./previewColors";
 import { Stage } from './Stage';
 import { FramingPanel } from './FramingPanel';
 import { WidgetsPanel } from './WidgetsPanel';
@@ -54,6 +55,9 @@ export function Editor({ theme, state, onClose, onState, onToast }: Props) {
   const [tab, setTab] = useState<Tab>('framing'), [selection, setSelection] = useState<WidgetKey[]>([]), [layerId, setLayerId] = useState('');
   const [fonts, setFonts] = useState<FontOption[]>([]), [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const [templatePreview, setTemplatePreview] = useState<Template | null>(null), [focusFont, setFocusFont] = useState<WidgetKey | null>(null);
+  const screen = useRef<HTMLDivElement>(null), sampleRequest = useRef(0);
+  const [sampling,setSampling] = useState<'pick'|'palette'|null>(null), [palette,setPalette] = useState<string[]>([]);
+  const [rawGrade, setRawGrade] = useState(false);
   const [playing, setPlaying] = useState(true), [tilt, setTilt] = useState(false), [mask, setMask] = useState(() => localStorage.getItem('yingchuang-camera-mask') !== 'false');
   const [minute, setMinute] = useState<number | null>(null), [timeNotice, setTimeNotice] = useState(false);
   const [task, setTask] = useState<{ at: number; revision: number } | null>(null), [starting, setStarting] = useState(false);
@@ -77,6 +81,25 @@ export function Editor({ theme, state, onClose, onState, onToast }: Props) {
   const shown = useMemo(() => project && templatePreview ? model.applyTemplate(project, templatePreview) : project, [project, templatePreview]);
   const preview = usePreview({ theme, data, project: shown, deviceId: device.id, liveView, native: nativeAvailable });
   const update = history.update;
+  const sample = async (point?: {x:number;y:number}) => {
+    const surface=screen.current;
+    if (!surface || !preview.preview) return;
+    const request = ++sampleRequest.current;
+    setSampling('palette');
+    try {
+      const canvas=surface.querySelector('canvas');
+      await new Promise<void>(resolve => {
+        const painted=()=>canvas?.dataset.sampling==='true'||!surface.isConnected||request!==sampleRequest.current ? resolve() : requestAnimationFrame(painted);
+        requestAnimationFrame(painted);
+      });
+      if (!surface.isConnected || request!==sampleRequest.current) return;
+      const colors=await readPreviewColors(surface,point);
+      if (request!==sampleRequest.current) return;
+      if (point) update(p => { const item=p.widgets.find(widget=>widget.key===selection.at(-1)); if (item) item.color=colors[0]; });
+      else setPalette(colors);
+    } catch(error) { onToast(cleanError((error as Error).message),'error'); }
+    finally { if (request===sampleRequest.current) setSampling(null); }
+  };
   useEffect(() => { if (tab === 'layers' && data?.detail.layers.length && !Object.keys(thumbnails).length) void window.yingchuang.layerThumbnails(theme.id).then(setThumbnails).catch(() => {}); }, [tab, Boolean(data)]);
   useEffect(() => { if (tab === 'widgets' && !selection.length && project?.widgets.length) setSelection([project.widgets[0].key]); }, [tab, Boolean(project)]);
 
@@ -112,7 +135,7 @@ export function Editor({ theme, state, onClose, onState, onToast }: Props) {
     const listener = (event: KeyboardEvent) => {
       if (event.defaultPrevented || timeNotice) return;
       const mod = event.ctrlKey || event.metaKey, key = event.key.toLowerCase();
-      if (event.key === 'Escape') { event.preventDefault(); void close(); return; }
+      if (event.key === 'Escape') { event.preventDefault(); if (sampling) { ++sampleRequest.current; setSampling(null); } else void close(); return; }
       if (typing(event.target)) return;
       if (mod && key === 'z') { event.preventDefault(); if (event.shiftKey) history.redo(); else history.undo(); return; }
       if (mod && key === 'y') { event.preventDefault(); history.redo(); return; }
@@ -148,7 +171,7 @@ export function Editor({ theme, state, onClose, onState, onToast }: Props) {
           <button className="icon-button" aria-label="关闭编辑器" onClick={() => void close()}><X size={19}/></button></div></header>
       <div className="editor-body"><div className="preview-panel">
         <div className="preview-glow" style={{ backgroundImage: `url("${theme.preview}")` }}/>
-        <Stage theme={theme} data={data} project={shown} device={device} loadError={loadError} mode={mode} switchable={fullAvailable && nativeAvailable} liveView={liveView}
+        <Stage screen={screen} sampling={sampling} onSample={point=>void sample(point)} rawGrade={rawGrade} theme={theme} data={data} project={shown} device={device} loadError={loadError} mode={mode} switchable={fullAvailable && nativeAvailable} liveView={liveView}
           onMode={value => update(p => { p.export.mode = value; })} timeVariation={project?.export.timeVariation === true} onTimeVariation={toggleTime} preview={preview}
           pinned={pinned.length ? { count: pinned.length, property: data?.properties.find(p => p.key === pinned[0].visibleProperty)?.label || '', onRelease: releasePinned } : undefined}
           playing={playing} onPlaying={setPlaying} tilt={tilt} onTilt={setTilt} mask={mask} onMask={setMask} minute={minute} onMinute={setMinute}
@@ -158,10 +181,15 @@ export function Editor({ theme, state, onClose, onState, onToast }: Props) {
       </div><aside className="inspector">
         <Segmented className="inspector-tabs" glass={false} label="编辑分类" value={tab} onChange={setTab} options={tabs}/>
         {!project || !data ? <div className="inspector-loading">{loadError ? <TriangleAlert size={20}/> : <LoaderCircle className="spin" size={20}/>}</div> : <div className="inspector-scroll" key={tab}>
-          {tab === 'framing' && <FramingPanel project={project} update={update} templates={state.templates} onPreviewTemplate={setTemplatePreview}
+          {tab === 'framing' && <FramingPanel layered={theme.type==='scene' && mode==='native'} onError={error=>onToast(cleanError(error.message),"error")} compare={setRawGrade} project={project} update={update} templates={state.templates} onPreviewTemplate={setTemplatePreview}
             onApplyTemplate={template => { update(p => { Object.assign(p, model.applyTemplate(p, template)); }); onToast(`已套用“${template.name}”`, 'info'); }}
             onSaveTemplate={async name => { onState(await window.yingchuang.saveTemplate(name, project)); onToast('排版模板已保存'); }}/>}
-          {tab === 'widgets' && <WidgetsPanel project={project} update={update} data={data} fonts={fonts} onFonts={setFonts} selection={selection} onSelect={setSelection} focusFont={focusFont} onFocused={() => setFocusFont(null)}/>}
+          {tab === 'widgets' && <WidgetsPanel palette={palette} sampling={sampling} canSample={Boolean(preview.preview && !preview.busy)}
+            onPickColor={()=>setSampling('pick')} onExtractPalette={()=>void sample()} styles={state.styles} onSaveStyle={async (name,key,plate) => {
+            try { onState(await window.yingchuang.saveStyle(theme.id,name,project,key,plate)); onToast('样式已保存'); }
+            catch (error) { onToast(cleanError((error as Error).message),'error'); }
+          }} onDeleteStyle={async id => onState(await window.yingchuang.deleteStyle(id))}
+            project={project} update={update} data={data} fonts={fonts} onFonts={setFonts} rows={preview.preview?.clock?.rows || []} selection={selection} onSelect={setSelection} focusFont={focusFont} onFocused={() => setFocusFont(null)}/>}
           {tab === 'properties' && <PropertiesPanel theme={theme} data={data} project={project} update={update}/>}
           {tab === 'layers' && <LayersPanel data={data} project={project} update={update} fonts={fonts} onFonts={setFonts} selected={layerId} onSelect={setLayerId} thumbnails={thumbnails}/>}
           {tab === 'export' && <ExportPanel data={data} project={project} update={update} device={device} mode={mode} build={build}/>}

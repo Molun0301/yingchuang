@@ -60,7 +60,8 @@ def test_v2_project_config_and_clock_apply_widget_settings(tmp_path):
     assert set(rows)==set(clockwork.WIDGETS)
     assert {key for key,row in rows.items() if row['visible']}=={'time','week','text'}
     assert rows['time']=={'visible':True,'x':.7,'y':clockwork.WIDGETS['time']['y'],'size':55,'align':'right',
-                          'label':True,'language':'zh','effect':'shadow'}
+                          'label':True,'language':'zh','effect':'shadow',
+                          **{name: clockwork.WIDGET_DATA['artDefaults'][name] for name in ('art','graphic','clockDesign')}}
     assert rows['text']['text']=='Hello' and rows['text']['label'] is False
     assert bridge.selected_clock_fonts(theme,project)['时间'][1]['字体文件']==str(font)
     _,clock=bridge.prepare_clock(request,config)
@@ -423,3 +424,75 @@ def test_glyph_effect_expands_bitmap_and_static_preview(tmp_path,effect,color,co
     expected=Image.new('RGBA',canvas.size)
     expected.alpha_composite(rendered,(round(488-rendered.width/2),round(298-rendered.height/2)))
     assert canvas.tobytes()==expected.tobytes()
+
+
+def test_real_font_weights_are_rendered_per_widget(tmp_path):
+    regular = Path(ImageFont.truetype('DejaVuSans.ttf', 12).path)
+    bold = Path(ImageFont.truetype('DejaVuSans-Bold.ttf', 12).path)
+    normal, heavy = (clockwork.font_option(str(path), path)['faces'][0] for path in (regular, bold))
+    assert normal['group'] == heavy['group'] and [normal['weight'], heavy['weight']] == [400, 700]
+    variable = Path('/usr/share/fonts/truetype/ubuntu/UbuntuSansMono[wght].ttf')
+    if not variable.is_file(): pytest.skip('本机无 Ubuntu Sans Mono 可变字体')
+    info = clockwork.font_option(str(variable), variable)['faces'][0]
+    assert info['range'] == [100, 700]
+    project = project_for()
+    for key, weight in (('time', 655), ('date', 211)):
+        widget_for(project['widgets'], key).update(font=str(variable), art={'weight': weight})
+    config = bridge.config_for(project, {'name': '测试', 'width': 976, 'height': 596})
+    (tmp_path/'assets').mkdir()
+    clock = clockwork.build_clock(tmp_path, config, bridge.selected_clock_fonts({'type':'image'}, project))
+    assert [clock['fonts'][key]['实际字重'] for key in ('时间', '日期')] == [655, 211]
+    first = Image.open(tmp_path/'assets/clock_time_num_8.png').getchannel('A')
+    config['时钟排版']['time']['art']['weight'] = 211
+    clockwork.build_clock(tmp_path, config, bridge.selected_clock_fonts({'type':'image'}, project))
+    second = Image.open(tmp_path/'assets/clock_time_num_8.png').getchannel('A')
+    assert sum(first.getdata()) > sum(second.getdata())
+
+
+def test_graphic_widgets_keep_dynamic_inputs_and_manifest_assets(tmp_path):
+    project = project_for('battery','goal','weather')
+    for key, mode in (('time','analog'),('battery','battery'),('goal','ring'),('weather','weather')):
+        widget_for(project['widgets'],key)['graphic'] = {**clockwork.WIDGET_DATA['artDefaults']['graphic'],'mode':mode}
+    widget_for(project['widgets'],'time')['seconds'] = True
+    config = bridge.config_for(project,{'width':976,'height':596,'name':'测试机型'})
+    (tmp_path/'assets').mkdir()
+    clock = clockwork.build_clock(tmp_path,config,{role:(font_data(),{}) for role in clockwork.ROLES})
+    assert all((tmp_path/name).is_file() for name in clock['assets'])
+    rows = {row['key']:row for row in clock['rows']}
+    values = clockwork.field_values(datetime(2026,12,1,15,30,45),{'bat':24,'goal':150,'wx':1,'temp':-5})
+    assert clockwork.row_parts(rows['battery'],values)[1][0][0]=='assets/graphic_battery_24.png'
+    assert clockwork.row_parts(rows['goal'],values)[1][0][0]=='assets/graphic_goal_100.png'
+    assert [seg.get('f') for seg in rows['weather']['segments'] if 'f' in seg]==['wx','temp']
+    layer = {'asset':'assets/base.png','x':488,'y':298,'w':976,'h':596,'motion':1,'rotation':0,'id':1}
+    tree = ET.fromstring(converter.make_manifest(976,596,[layer],config,clock))
+    assert tree.get('useVariableUpdater')=='Battery,DateTime.Second'
+    for group in ('MiSteps','WeatherProvider'):
+        assert tree.find(f"VariableBinders/ContentProviderBinder[@name='{group}']") is not None
+    hand = tree.find("Group[@name='clock_time']/Image[@src='assets/analog_h.png']")
+    assert evaluate(hand.get('rotation'),{'hour24':15,'minute':30})==105
+    battery = tree.find("Group[@name='clock_battery']/Image")
+    assert evaluate(battery.get('srcid'),{'battery_level':24})==24
+
+
+def test_png_decoration_survives_hidden_widgets_and_scales_with_its_box(tmp_path):
+    picture = tmp_path/'transparent.png'
+    Image.new('RGBA',(12,6),'#FF331199').save(picture)
+    project = project_for()
+    project['showWidgets'] = False
+    project['decorations'] = [{
+        'id':'stamp','kind':'png','file':str(picture),'x':.5,'y':.5,'width':84,'height':84,'opacity':.65,
+        'angle':0,'thickness':1,'color':'#000000','endColor':'#000000'}]
+    (tmp_path/'scratch').mkdir()
+    request = {'project':project,'theme':{'type':'image'},'cacheRoot':str(tmp_path/'cache'),'scratchRoot':str(tmp_path/'scratch')}
+    config = bridge.config_for(project,{'width':976,'height':596,'name':'测试机型'})
+    stage, clock = bridge.prepare_clock(request,config)
+    assert not clock['rows']
+    with Image.open(stage/clock['decorations'][0]['asset']) as image:
+        assert image.size == (84,84)
+        left,top,right,bottom = image.getchannel('A').point(lambda x:255 if x>100 else 0).getbbox()
+        assert right-left == 84 and bottom-top == 42
+    layer = {'asset':'assets/base.png','x':488,'y':298,'w':976,'h':596,'motion':1,'rotation':0,'id':1}
+    tree = ET.fromstring(converter.make_manifest(976,596,[layer],config,clock))
+    stamp = tree.find("Image[@src='assets/decoration_0.png']")
+    assert stamp.get('alpha') == '166'
+    assert tree.get('useVariableUpdater') == 'DateTime.Minute'

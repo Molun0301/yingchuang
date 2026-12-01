@@ -1,8 +1,7 @@
-// 作品数据模型（v2）：主进程与界面共用的纯函数，不依赖 Node 模块。
+// 作品数据模型（v3）：主进程与界面共用的纯函数，不依赖 Node 模块。
 // 组件定义（core/组件.json）由调用方传入：打包后 core 不在 app.asar 里，界面则在构建时打包这份 JSON。
 'use strict';
 
-const EFFECTS = ['none', 'shadow', 'outline'];
 const ALIGNS = ['left', 'center', 'right'];
 const HOUR_FORMATS = ['auto', '24', '12'];
 const QUALITIES = ['compact', 'standard', 'high'];
@@ -19,6 +18,19 @@ const plainObject = value => value && typeof value === 'object' && !Array.isArra
 
 function createProjectModel(definitions) {
   const specs = definitions.widgets;
+  const defaults = definitions.artDefaults;
+
+  function art(input = {}) {
+    const base = defaults.art;
+    return { ...base, ...input,
+      outline: { ...base.outline, ...input.outline }, shadow: { ...base.shadow, ...input.shadow }, plate: { ...base.plate, ...input.plate } };
+  }
+
+  function clockDesign(input = {}) {
+    const base = defaults.clockDesign;
+    return { layout: input.layout || base.layout, hour: { ...base.hour, ...input.hour },
+      minute: { ...base.minute, ...input.minute }, second: { ...base.second, ...input.second } };
+  }
   const KEYS = specs.map(spec => spec.key);
   const specOf = key => specs.find(spec => spec.key === key);
 
@@ -26,7 +38,7 @@ function createProjectModel(definitions) {
   function widget(key, input = {}) {
     const spec = specOf(key);
     const item = {
-      key,
+      key, art: art(input.art), graphic: { ...defaults.graphic, ...input.graphic },
       x: bounded(input.x, spec.x, 0, 1),
       y: bounded(input.y, spec.y, 0, 1),
       size: bounded(input.size, spec.size, 10, 180),
@@ -34,12 +46,15 @@ function createProjectModel(definitions) {
       // 字体、颜色留空：时间、日期、星期沿用壁纸原有的，其余组件跟随时间组件。
       font: typeof input.font === 'string' ? input.font : '',
       color: typeof input.color === 'string' ? input.color : '',
-      effect: pick(input.effect, EFFECTS, 'none'),
       language: pick(input.language, ['zh', 'en'], key === 'week' ? 'en' : 'zh'),
       label: input.label !== false,
     };
+    // 将旧作品的互斥效果换算成当时的逻辑像素。
+    if (input.effect === 'outline') Object.assign(item.art.outline, { enabled: true, width: Math.max(1, item.size * .05) });
+    if (input.effect === 'shadow') Object.assign(item.art.shadow, { enabled: true, angle: 90, distance: item.size * .04, blur: item.size * .08 });
     if (key === 'text') item.text = [...String(input.text ?? spec.sample)].slice(0, 40).join('');
     if (key === 'time') {
+      item.clockDesign = clockDesign(input.clockDesign);
       item.hourFormat = pick(input.hourFormat, HOUR_FORMATS, 'auto');
       item.seconds = input.seconds === true;
     }
@@ -59,7 +74,7 @@ function createProjectModel(definitions) {
     };
   }
 
-  /** 清洗成合法的 v2 作品：数值限幅、未知组件丢弃、同一种组件只保留第一个 */
+  /** 补齐 v2 / v3 作品：数值限幅、未知组件丢弃、同一种组件只保留第一个 */
   function normalize(input = {}) {
     const framing = plainObject(input.framing), motion = plainObject(input.motion), seen = new Set();
     const widgets = [];
@@ -68,7 +83,10 @@ function createProjectModel(definitions) {
       seen.add(item.key); widgets.push(widget(item.key, item));
     }
     return {
-      version: 2,
+      version: 3, grade: { ...defaults.grade, ...input.grade },
+      plateGroups: (input.plateGroups || []).map(group => ({ id: group.id,
+        members: group.members.filter(key => seen.has(key)), plate: { ...defaults.art.plate, ...group.plate } })).filter(group => group.members.length),
+      decorations: clone(input.decorations || []),
       framing: { scale: bounded(framing.scale, DEFAULT_FRAMING.scale, 0.2, 5), x: bounded(framing.x, 0.5, 0, 1),
         y: bounded(framing.y, 0.5, 0, 1), flip: framing.flip === true },
       showWidgets: input.showWidgets !== false,
@@ -92,7 +110,7 @@ function createProjectModel(definitions) {
    * 时制与秒数在 layout.clock 上，机型 deviceId 在草稿里（v2 改为全局设置，迁移时丢弃）。
    */
   function migrate(draft) {
-    if (!draft || draft.version === 2) return normalize(draft || {});
+    if (!draft || draft.version >= 2) return normalize(draft || {});
     const layout = plainObject(draft.layout), clock = plainObject(layout.clock), rows = plainObject(clock.rows);
     const fonts = plainObject(draft.appearance?.fonts), colors = plainObject(draft.appearance?.colors);
     const widgets = KEYS.filter(key => rows[key] ? rows[key].visible === true : Boolean(specOf(key).core)).map(key => widget(key, {
@@ -154,11 +172,11 @@ function createProjectModel(definitions) {
   /** 需要转换核心重新生成组件字形的字段；位置与对齐只在画布上移动，不在其中 */
   function glyphSignature(project) {
     const value = normalize(project);
-    return JSON.stringify([value.showWidgets, value.widgets.map(item => [item.key, item.size, item.font, item.color, item.effect, item.language,
+    return JSON.stringify([value.showWidgets, value.decorations, value.widgets.map(item => [item.key, item.size, item.font, item.color, item.art, item.clockDesign, item.graphic, item.language,
       item.label, item.text ?? null, item.hourFormat ?? null, item.seconds ?? null]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))]);
   }
 
-  return { KEYS, EFFECTS, DEFAULT_EXPORT, DEFAULT_MOTION, DEFAULT_FRAMING, specOf, widget, exportSettings, normalize, create, migrate,
+  return { KEYS, DEFAULT_EXPORT, DEFAULT_MOTION, DEFAULT_FRAMING, specOf, widget, exportSettings, normalize, create, migrate,
     templateLayout, applyTemplate, migrateTemplate, builtinTemplates, glyphSignature };
 }
 

@@ -1,4 +1,6 @@
 const fs = require('node:fs/promises');
+const path = require('node:path');
+const {randomUUID} = require('node:crypto');
 const devices = require('./devices.json');
 const { fullAvailable } = require('./library.cjs');
 
@@ -43,7 +45,8 @@ function installIpc({ipcMain,getWindow,dialog,shell,store,library,projects,resou
     return {theme:publicTheme(theme),properties:theme.properties,detail,project:await projects.forTheme(theme),
       live:{theme:liveTheme(theme),renderer:rendererUrl(),available:fullAvailable(theme),sceneSize:theme.type==='scene'&&detail.sourceSize||[1920,1080]}};
   });
-  handle('fonts',()=>projects.fonts());
+  handle('fonts',file=>projects.fonts(file));
+  handle('capture-preview',async rect=>(await getWindow().webContents.capturePage(rect)).toDataURL());
   handle('save-project',(id,project)=>projects.save(themeById(id),project));
   handle('live-patch',(id,project)=>livePatch(themeById(id),project,currentDevice()));
   handle('preview',(id,project,requestId)=>previews.preview(themeById(id),project,requestId));
@@ -59,6 +62,13 @@ function installIpc({ipcMain,getWindow,dialog,shell,store,library,projects,resou
   handle('favorite',id=>store.update(data=>{
     themeById(id);data.favorites=data.favorites.includes(id)?data.favorites.filter(item=>item!==id):[...data.favorites,id];
   }));
+  handle('save-style',async (id,name,project,key,plate)=>{
+    const theme=await pipeline.withScripts(themeById(id),project);
+    return projects.saveStyle(name,project,key,plate,outputFont=>runWorker({
+      operation:'save-style-font',theme, project:{...project,showWidgets:true}, widgetKey:key,outputFont,device:currentDevice()
+    }));
+  });
+  handle('delete-style',id=>projects.deleteStyle(id));
   handle('save-template',(name,project)=>projects.saveTemplate(name,project));
   handle('rename-template',(id,name)=>projects.renameTemplate(id,name));
   handle('delete-template',id=>projects.deleteTemplate(id));
@@ -83,6 +93,15 @@ function installIpc({ipcMain,getWindow,dialog,shell,store,library,projects,resou
     return purpose==='output'?state():scan();
   });
   handle('remove-directory',folder=>{store.update(data=>{data.settings.roots=data.settings.roots.filter(item=>item!==folder);});return scan();});
+  handle('import-decoration',async()=>{
+    const selection=await dialog.showOpenDialog(getWindow(),{title:'导入透明 PNG',properties:['openFile'],filters:[{name:'PNG 图片',extensions:['png']}]});
+    if (selection.canceled) return null;
+    const directory=path.join(path.dirname(store.file),'装饰素材');
+    await fs.mkdir(directory,{recursive:true});
+    const file=path.join(directory,randomUUID()+'.png');
+    await fs.copyFile(selection.filePaths[0],file);
+    return file;
+  });
   handle('choose-file',async kind=>{
     const selection=await dialog.showOpenDialog(getWindow(),{title:kind==='font'?'选择字体':kind==='directory'?'选择目录':'选择文件',properties:[kind==='directory'?'openDirectory':'openFile'],
       filters:kind==='font'?[{name:'字体',extensions:['ttf','otf','ttc']}]:kind==='audio-preview'?[{name:'音频',extensions:['mp3','wav','ogg','m4a','flac','aac']}]:[{name:'所有文件',extensions:['*']}]});

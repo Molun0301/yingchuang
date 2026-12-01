@@ -340,12 +340,33 @@ function setPreviewClock(minute: number | null) {
   }
 }
 
+function updateGrade(matrix: number[] | null) {
+  if (!matrix) { stage.style.filter = ''; return; }
+  const ns = 'http://www.w3.org/2000/svg';
+  let colors = document.getElementById('grade-colors');
+  if (!colors) {
+    const svg = document.createElementNS(ns, 'svg'), filter = document.createElementNS(ns, 'filter');
+    colors = document.createElementNS(ns, 'feColorMatrix') as unknown as HTMLElement;
+    colors.id = 'grade-colors';
+    filter.id = 'stage-grade';
+    filter.setAttribute('color-interpolation-filters','sRGB');
+    svg.setAttribute('width','0');
+    svg.setAttribute('height','0');
+    filter.append(colors);
+    svg.append(filter);
+    document.body.append(svg);
+  }
+  colors.setAttribute('values', matrix.join(' '));
+  stage.style.filter = 'url(#stage-grade)';
+}
+
 function receive(event: MessageEvent<ParentMessage>) {
   if (event.source !== parent || !event.data || typeof event.data !== 'object') return;
   const message = event.data;
   if (message.type === 'load') void load(message).catch(() => {});
   if (message.type === 'properties') instance?.setProperties(wallpaperProperties(message.properties));
   if (message.type === 'playing') { if (message.playing) instance?.resume(); else instance?.pause(); }
+  if (message.type === 'grade') updateGrade(message.matrix);
   if (message.type === 'dpr') instance?.setRenderDpr(message.dpr);
   if (message.type === 'parallax') void applyParallax(message.x, message.y);
   if (message.type === 'clock') setPreviewClock(message.minute);
