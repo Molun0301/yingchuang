@@ -39,5 +39,6 @@ def grade_background(color, matrix):
 
 
 def video_filter(matrix):
-    pairs = [f"{out}{channel}={gain:.8g}" for out, row in zip("rgb", matrix) for channel, gain in zip("rgba", row)]
-    return ",format=rgba,colorchannelmixer=" + ":".join(pairs)
+    # 通道系数最多为 2。用浮点保留中间值，两次混合后再交给编码器截断。
+    pairs = [f"{out}{channel}={gain/2:.8g}" for out, row in zip("rgb", matrix) for channel, gain in zip("rgba", row)]
+    return ",format=gbrapf32le,colorchannelmixer=" + ":".join(pairs) + ",colorchannelmixer=rr=2:gg=2:bb=2"

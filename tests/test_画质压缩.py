@@ -282,3 +282,22 @@ def test_grading_video_and_poster_keeps_audio_and_applies_monochrome(tmp_path, s
     for image in (frame, Image.open(tmp_path / item["asset"]).convert("RGB")):
         pixel = image.getpixel((image.width//3,image.height//3))
         assert max(pixel) - min(pixel) <= 3
+
+
+def test_video_grading_accepts_maximum_contrast_and_saturation(tmp_path, source_video):
+    item = video_stage(tmp_path, source_video)
+    video = tmp_path / item["video"]
+    grade = dict(preset="none", strength=1, brightness=10, contrast=100, saturation=100, warmth=-40)
+    compression.fit_layers(tmp_path, [item], config(画面调色=grade), 3840, 2160)
+    frames = imageio_ffmpeg.read_frames(str(video))
+    try:
+        width, height = next(frames)["size"]
+        frame = Image.frombytes("RGB", (width, height), next(frames))
+    finally:
+        frames.close()
+    with Image.open(tmp_path / item["asset"]) as poster:
+        # 取色条内部，避开视频和封面缩放时的插值边界。
+        for x in (3*width//16, 7*width//16, 11*width//16):
+            expected = poster.getpixel((x*poster.width//width, poster.height//4))
+            actual = frame.getpixel((x, height//4))
+            assert max(abs(a-b) for a,b in zip(actual, expected)) <= 12
