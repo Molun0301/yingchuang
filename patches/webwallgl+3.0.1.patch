@@ -1,5 +1,18 @@
+diff --git a/node_modules/webwallgl/types.d.ts b/node_modules/webwallgl/types.d.ts
+index cdff15a..f0cbdc4 100644
+--- a/node_modules/webwallgl/types.d.ts
++++ b/node_modules/webwallgl/types.d.ts
+@@ -531,6 +531,8 @@ export type SceneInstance = {
+     pause(): void;
+     resume(): void;
+     readonly paused: boolean;
++    /** 场景暂停时按当前进度补画一帧，保持暂停。 */
++    redraw(): Promise<void>;
+     setFit(fit: Fit): void;
+     setFps(fps: number): void;
+     setVolume(volume: number): void;
 diff --git a/node_modules/webwallgl/webwallgl.mjs b/node_modules/webwallgl/webwallgl.mjs
-index 783c0c3..6219ab5 100644
+index 783c0c3..1cdf0db 100644
 --- a/node_modules/webwallgl/webwallgl.mjs
 +++ b/node_modules/webwallgl/webwallgl.mjs
 @@ -13593,107 +13593,110 @@ function createRenderer(canvas, opts = {}) {
@@ -257,3 +270,30 @@ index 783c0c3..6219ab5 100644
          const occlBand = rt.occlusion?.band;
          const baseFps = rt.cfg.sceneFps || 60;
          const fps = occlusionFpsCap(occlBand, occlusionCfgOf(rt), baseFps);
+@@ -32605,7 +32626,7 @@ function mountScene(rt, cfg) {
+             if (typeof out === "number" && Number.isFinite(out)) run.write(out);
+             else if (Array.isArray(out) && Number.isFinite(out[0])) run.write(out[0]);
+           }
+-          const todSec = Math.floor(now / 1e3);
++          const todSec = Math.floor(Date.now() / 1e3);
+           if (todSec !== lastTodSec) {
+             lastTodSec = todSec;
+             const d = /* @__PURE__ */ new Date();
+@@ -33408,6 +33429,7 @@ function mountScene(rt, cfg) {
+         for (const k of [...animEventSinks.keys()]) if (ids.has(k?.id)) animEventSinks.delete(k);
+       };
+       editorImpl = {
++        redraw: renderOnce,
+         get time() {
+           return currentTime();
+         },
+@@ -35200,6 +35222,9 @@ function createScene(el, options) {
+     get paused() {
+       return !!rt.paused;
+     },
++    async redraw() {
++      await rt.sceneCtl?.editor?.redraw();
++    },
+     setFit(fit) {
+       rt.cfg.fit = fit;
+       resetCoverAlign(rt);

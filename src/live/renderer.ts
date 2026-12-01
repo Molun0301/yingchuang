@@ -331,6 +331,13 @@ function setPreviewClock(minute: number | null) {
   // 回到当前时间且时钟未被拨动过时（相差几秒内）留在今天，不换到第二天。
   while (previewDay * 1440 + target < current - .05) previewDay++;
   fixClock(target, previewDay);
+  const scene = instance;
+  if (scene?.paused) {
+    // 只刷新当前画面，保留暂停时的动效和视频进度。
+    void scene.redraw().catch((error: Error) => {
+      if (instance === scene) post({ type: 'error', message: error.message });
+    });
+  }
 }
 
 function receive(event: MessageEvent<ParentMessage>) {
