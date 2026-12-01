@@ -162,7 +162,11 @@ export function Editor({ theme, state, onClose, onState, onToast }: Props) {
           {tab === 'framing' && <FramingPanel compare={setRawGrade} project={project} update={update} templates={state.templates} onPreviewTemplate={setTemplatePreview}
             onApplyTemplate={template => { update(p => { Object.assign(p, model.applyTemplate(p, template)); }); onToast(`已套用“${template.name}”`, 'info'); }}
             onSaveTemplate={async name => { onState(await window.yingchuang.saveTemplate(name, project)); onToast('排版模板已保存'); }}/>}
-          {tab === 'widgets' && <WidgetsPanel project={project} update={update} data={data} fonts={fonts} onFonts={setFonts} rows={preview.preview?.clock?.rows || []} selection={selection} onSelect={setSelection} focusFont={focusFont} onFocused={() => setFocusFont(null)}/>}
+          {tab === 'widgets' && <WidgetsPanel styles={state.styles} onSaveStyle={async (name,key,plate) => {
+            try { onState(await window.yingchuang.saveStyle(theme.id,name,project,key,plate)); onToast('样式已保存'); }
+            catch (error) { onToast(cleanError((error as Error).message),'error'); }
+          }} onDeleteStyle={async id => onState(await window.yingchuang.deleteStyle(id))}
+            project={project} update={update} data={data} fonts={fonts} onFonts={setFonts} rows={preview.preview?.clock?.rows || []} selection={selection} onSelect={setSelection} focusFont={focusFont} onFocused={() => setFocusFont(null)}/>}
           {tab === 'properties' && <PropertiesPanel theme={theme} data={data} project={project} update={update}/>}
           {tab === 'layers' && <LayersPanel data={data} project={project} update={update} fonts={fonts} onFonts={setFonts} selected={layerId} onSelect={setLayerId} thumbnails={thumbnails}/>}
           {tab === 'export' && <ExportPanel data={data} project={project} update={update} device={device} mode={mode} build={build}/>}

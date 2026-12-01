@@ -60,6 +60,13 @@ function installIpc({ipcMain,getWindow,dialog,shell,store,library,projects,resou
     themeById(id);data.favorites=data.favorites.includes(id)?data.favorites.filter(item=>item!==id):[...data.favorites,id];
   }));
   handle('save-template',(name,project)=>projects.saveTemplate(name,project));
+  handle('save-style',async (id,name,project,key,plate)=>{
+    const theme=await pipeline.withScripts(themeById(id),project);
+    return projects.saveStyle(name,project,key,plate,outputFont=>runWorker({
+      operation:'save-style-font',theme, project:{...project,showWidgets:true}, widgetKey:key,outputFont,device:currentDevice()
+    }));
+  });
+  handle('delete-style',id=>projects.deleteStyle(id));
   handle('rename-template',(id,name)=>projects.renameTemplate(id,name));
   handle('delete-template',id=>projects.deleteTemplate(id));
   handle('apply-template',async(ids,id)=>{await projects.applyTemplate(ids.map(themeById),id);return state();});

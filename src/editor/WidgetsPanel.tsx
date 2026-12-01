@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, X, Check, Info, AlignLeft, AlignCenter, AlignRight, Clock3, CalendarDays, Moon, Footprints, Route, Flame, Activity, Target, CloudSun, Thermometer, Droplets, Wind, Sunrise, Sunset, BatteryMedium, MessageSquare, PhoneMissed, Type } from 'lucide-react';
-import type { ClockRow, FontOption, PlateStyle, Project, ThemeDetail, Widget, WidgetKey } from '../types';
+import type { ClockRow, FontOption, PlateStyle, Project, SavedStyle, ThemeDetail, Widget, WidgetKey } from '../types';
 import { ColorWell, ResetButton, Slider, Toggle } from '../controls';
 import { Select } from '../Select';
 import { Segmented } from '../ui';
@@ -10,10 +10,11 @@ import { definitions, model, widgetSpec } from './model';
 
 export const widgetIcons: Record<WidgetKey, typeof Clock3> = { time: Clock3, date: CalendarDays, week: CalendarDays, lunar: Moon, steps: Footprints, distance: Route, calories: Flame, active: Activity, goal: Target, weather: CloudSun, temperature: Thermometer, range: Thermometer, humidity: Droplets, air: Wind, sunrise: Sunrise, sunset: Sunset, battery: BatteryMedium, sms: MessageSquare, calls: PhoneMissed, text: Type };
 
-type Props = { project: Project; update: (change: (project: Project) => void, key?: string) => void; data: ThemeDetail; fonts: FontOption[]; onFonts: (fonts: FontOption[]) => void;
+type Props = { styles: SavedStyle[]; onSaveStyle: (name:string,key:WidgetKey,plate:PlateStyle)=>Promise<void>; onDeleteStyle: (id:string)=>Promise<void>; project: Project; update: (change: (project: Project) => void, key?: string) => void; data: ThemeDetail; fonts: FontOption[]; onFonts: (fonts: FontOption[]) => void;
   rows: ClockRow[]; selection: WidgetKey[]; onSelect: (keys: WidgetKey[]) => void; focusFont: WidgetKey | null; onFocused: () => void };
 
-export function WidgetsPanel({ project, update, data, fonts, onFonts, rows, selection, onSelect, focusFont, onFocused }: Props) {
+export function WidgetsPanel({ styles, onSaveStyle, onDeleteStyle, project, update, data, fonts, onFonts, rows, selection, onSelect, focusFont, onFocused }: Props) {
+  const [styleName, setStyleName] = useState("");
   const [adding, setAdding] = useState(false), [position, setPosition] = useState<React.CSSProperties>({});
   const fontField = useRef<HTMLLabelElement>(null), addButton = useRef<HTMLButtonElement>(null), picker = useRef<HTMLDivElement>(null);
   const key = selection[selection.length - 1], widget = project.widgets.find(item => item.key === key);
@@ -107,6 +108,22 @@ export function WidgetsPanel({ project, update, data, fonts, onFonts, rows, sele
       </div>
     </div>
     {widget && spec && <div className="inspector-section widget-settings"><div className="section-title">{spec.name}</div>
+      <details className="advanced"><summary>组件样式</summary>
+        <form className="template-name" onSubmit={async e => {
+          e.preventDefault(); await onSaveStyle(styleName,key,plate ?? widget.art.plate); setStyleName('');
+        }}><input aria-label="样式名称" placeholder="样式名称" value={styleName} maxLength={40} onChange={e=>setStyleName(e.target.value)}/>
+          <button className="icon-button" type="submit" aria-label="保存样式"><Check size={17}/></button>
+        </form>
+        {styles.map(style=><div className="widget-row" key={style.id}>
+          <button className="widget-row-main" title="套用样式" onClick={()=>update(p=>{
+            for (const item of p.widgets.filter(entry=>selection.includes(entry.key))) {
+              item.font=style.font; item.color=style.color;
+              item.art={...structuredClone(style.art),spacing:item.art.spacing, ...(group?{plate:item.art.plate}:{})};
+            }
+            if (group) p.plateGroups.find(item=>item.id===group.id)!.plate={...style.art.plate};
+          })}>{style.name}</button><button className="icon-button" aria-label={'移除样式 '+style.name} onClick={()=>void onDeleteStyle(style.id)}><X size={14}/></button>
+        </div>)}
+      </details>
       <div className="two-fields"><label>横向位置<input aria-label={`${spec.name}横向位置`} type="number" min={0} max={100} step={.1} value={Number((widget.x * 100).toFixed(1))} onChange={e => change({ x: Number(e.target.value) / 100 }, 'widget-x')}/></label>
         <label>纵向位置<input aria-label={`${spec.name}纵向位置`} type="number" min={0} max={100} step={.1} value={Number((widget.y * 100).toFixed(1))} onChange={e => change({ y: Number(e.target.value) / 100 }, 'widget-y')}/></label></div>
       <label ref={fontField} className="stack-field"><span>字体</span><Select aria-label={`${spec.name}字体`} value={widget.font} onChange={async e => {

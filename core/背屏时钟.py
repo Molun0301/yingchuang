@@ -533,7 +533,7 @@ def entry_for(selected, key):
     return data, {**record, "选取规则": "跟随时间字体"}
 
 
-def build_clock(stage, config, selected):
+def build_clock(stage, config, selected, on_font=None):
     layout = config.get("时钟排版", {})
     week_language = layout.get("week", {}).get("language", "zh" if config["星期语言"] == "中文" else "en")
     words = WEEK_ZH if week_language == "zh" else WEEK_EN
@@ -571,6 +571,7 @@ def build_clock(stage, config, selected):
         if font is None:
             continue
         face = apply_weight(font, used, art.get("weight"))
+        if on_font: on_font(key, used, face, color)
         style = glyph_style(font, color, custom.get("effect", "none"), art)
         if key == "time":
             time_data, time_index = used, font.index

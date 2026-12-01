@@ -5,7 +5,7 @@ const {createReadStream}=require('node:fs');
 const path=require('node:path');
 const aliases={bootstrap:'bootstrap',refresh:'refresh',detail:'detail',fonts:'fonts',saveProject:'save-project',
   livePatch:'live-patch',preview:'preview',previewMotion:'preview-motion',prefetch:'prefetch',clock:'clock',cancelPreview:'cancel-preview',
-  layerThumbnails:'layer-thumbnails',favorite:'favorite',saveTemplate:'save-template',renameTemplate:'rename-template',
+  layerThumbnails:'layer-thumbnails',favorite:'favorite',saveStyle:'save-style',deleteStyle:'delete-style',saveTemplate:'save-template',renameTemplate:'rename-template',
   deleteTemplate:'delete-template',applyTemplate:'apply-template',settings:'settings',chooseDirectory:'choose-directory',
   removeDirectory:'remove-directory',chooseFile:'choose-file',enqueue:'enqueue',cancelQueue:'cancel-queue',clearQueue:'clear-queue',
   showBuild:'show-build',openOutput:'open-output',buildReport:'build-report',buildPreview:'build-preview',removeBuild:'remove-build',

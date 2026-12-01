@@ -84,6 +84,8 @@ export type Bridge = {
   layerThumbnails(id: string): Promise<Record<string, string>>;
   favorite(id: string): Promise<Partial<AppState>>;
   saveTemplate(name: string, project: Project): Promise<Partial<AppState>>; renameTemplate(id: string, name: string): Promise<Partial<AppState>>; deleteTemplate(id: string): Promise<Partial<AppState>>;
+  saveStyle(id: string, name: string, project: Project, key: WidgetKey, plate: PlateStyle): Promise<Partial<AppState>>;
+  deleteStyle(id: string): Promise<Partial<AppState>>;
   /** 把模板写进这些壁纸的作品，不转换 */
   applyTemplate(ids: string[], templateId: string): Promise<AppState>;
   settings(settings: Partial<Settings>): Promise<AppState>;

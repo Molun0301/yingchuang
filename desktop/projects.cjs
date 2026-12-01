@@ -1,4 +1,5 @@
 const path = require('node:path');
+const fs = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const { createProjectModel } = require('./project.cjs');
@@ -47,6 +48,20 @@ class Projects {
     chosen ||= regular[0]||available[0];
     if(chosen)for(const widget of rows)widget.font=chosen.value;
     return project;
+  }
+
+  async saveStyle(name, project, key, plate, resolveFont) {
+    const id = randomUUID(), folder = path.join(path.dirname(this.store.file),'样式字体');
+    await fs.mkdir(folder,{recursive:true});
+    const font = path.join(folder,id+'.ttf');
+    const widget = model.normalize(project).widgets.find(item=>item.key===key);
+    const {face,color} = await resolveFont(font);
+    const art = { ...widget.art, face:face.index, weight:face.range ? face.weight : null, plate };
+    return this.store.update(data=>data.styles.push({id,name:String(name).trim().slice(0,40)||'我的样式',font,color,art}));
+  }
+
+  deleteStyle(id) {
+    return this.store.update(data=>{ data.styles=data.styles.filter(style=>style.id!==id); });
   }
 
   saveTemplate(name, project) {

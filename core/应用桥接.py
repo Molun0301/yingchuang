@@ -738,6 +738,18 @@ def prepare_clock(request,config):
                     elif hour_match and datetime.now().hour>12 and int(hour_match[1])==datetime.now().hour%12:config["时制"]="12"
                     elif re.search(r'\b[AP]M\b',visible_text,re.I):config["时制"]="12"
                     else:config["时制"]="24"
+    if request.get("operation") == "save-style-font":
+        data = {}
+        def save_font(key, used, face, color):
+            if key != request["widgetKey"]: return
+            Path(request["outputFont"]).write_bytes(used)
+            data.update(face=face, color=color)
+        with tempfile.TemporaryDirectory(prefix="style-", dir=request["scratchRoot"]) as temp:
+            stage = Path(temp)
+            (stage/"assets").mkdir()
+            clockwork.build_clock(stage, config, selected, on_font=save_font)
+        if not data: raise converter.ConversionError("没有可保存的组件字体。")
+        return data
     key = digest({"version":CACHE_VERSION,"font":{k:sha256(x[0]).hexdigest() if x[0] else None for k,x in selected.items()},
                   "sources":[x[1] for x in selected.values()],"config":{k:v for k,v in config.items() if k!="组件示例"}})
     root = Path(request["cacheRoot"])/"clocks"/key
@@ -804,6 +816,10 @@ def export(request):
         event("压缩资源",90)
         from 画质压缩 import fit_layers
         compression = fit_layers(stage,layers,payload["config"],payload["width"],payload["height"],mirror)
+        from 画面调色 import color_matrix, grade_background
+        matrix = color_matrix(payload["config"]["画面调色"])
+        background = payload.get("background", "#061633")
+        if matrix is not None: background = grade_background(background, matrix)
         event("生成背屏包",94)
         for layer in layers:
             with Image.open(stage/layer["asset"]) as im:layer["image"] = im.convert("RGBA")
@@ -816,10 +832,6 @@ def export(request):
                            "壁纸设置":project.get("properties",{}),"排版":{key:project[key] for key in ("framing","showWidgets","widgets")}})
             report["效果详情"]["导出压缩"]={**compression,"画质":payload["config"]["导出画质"]}
             atomic_json(stage/"转换报告.json",report)
-        from 画面调色 import color_matrix, grade_background
-        matrix = color_matrix(payload["config"]["画面调色"])
-        background = payload.get("background", "#061633")
-        if matrix is not None: background = grade_background(background, matrix)
             result={"path":str(output),"folder":str(folder),"size":package.stat().st_size,
                     "notes":len(report["未迁移及注意事项"]),"preview":str(folder/"preview.jpg")}
             os.replace(stage,folder)
@@ -876,7 +888,7 @@ def main():
         if hasattr(stream,"reconfigure"):stream.reconfigure(encoding="utf-8")
     request = json.loads(sys.stdin.readline())
     operation = request.get("operation")
-    if operation in {"preview","motion-preview","export","clock"}:
+    if operation in {"preview","motion-preview","export","clock","save-style-font"}:
         Path(request["cacheRoot"]).mkdir(parents=True,exist_ok=True)
         Path(request["scratchRoot"]).mkdir(parents=True,exist_ok=True)
     if operation == "script-input":
@@ -894,6 +906,7 @@ def main():
     elif operation == "preview": result = prepare(request,fast=True)
     elif operation == "motion-preview": result = prepare(request)
     elif operation == "export": result = export(request)
+    elif operation == "save-style-font": result = prepare_clock(request, config_for(request["project"],request["device"]))
     elif operation == "clock":
         config=config_for(request["project"],request["device"])
         root,clock=prepare_clock(request,config)
