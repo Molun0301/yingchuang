@@ -675,6 +675,22 @@ def add_plates(root, specs, rows):
                 fillColor=plate["color"], alpha=round(plate["opacity"]*255), cornerRadiusExp=f"{radius},{radius}")
 
 
+def add_graphic(line, row):
+    from 背屏时钟 import FIELDS
+    from 组件图形 import HAND_EXPRESSIONS
+    spec = row["visual"]
+    align = {"align":"center", "alignV":"center", "antiAlias":"true",
+             "w":f"{number(row['w'])}*#clock_unit", "h":f"{number(row['h'])}*#clock_unit"}
+    if spec["kind"]=="meter":
+        value=FIELDS[spec["field"]]["maml"]
+        element(line,"Image",src=spec["src"],srcid=f"max(0,min(100,int({value}+0.5)))",**align)
+    else:
+        element(line,"Image",src=spec["assets"][0],**align)
+        pivot=f"{number(row['w']/2)}*#clock_unit"
+        for src,hand in zip(spec["assets"][1:],spec["hands"]):
+            element(line,"Image",src=src,rotation=HAND_EXPRESSIONS[hand],pivotX=pivot,pivotY=pivot,**align)
+
+
 def add_clock(root, layout, config):
     from 背屏时钟 import digit_expression
     if config.get("时钟排版"):
@@ -701,6 +717,9 @@ def add_clock(root, layout, config):
             left = f"{anchor}-({width})*{shift}*#clock_unit"
             half = f"{number(row['h']/2)}*#clock_unit"
             boxes[key] = (left, f"{y}-{half}", f"{left}+({width})*#clock_unit", f"{y}+{half}")
+            if "visual" in row:
+                add_graphic(line,row)
+                continue
             if "segments" in row:
                 add_widget(line, row, root if plates else None)
                 continue
@@ -751,6 +770,8 @@ def make_manifest(sw, sh, layers, c, clock=None, background="#061633"):
     from 背屏时钟 import FIELDS
     fields={seg["f"] for row in (clock or {}).get("rows",[]) if row.get("visible") is not False
             for seg in row.get("segments",[]) if "f" in seg}
+    fields.update(row["visual"]["field"] for row in (clock or {}).get("rows",[])
+                  if row.get("visible") is not False and row.get("visual",{}).get("kind")=="meter")
     sources={FIELDS[field].get("source") for field in fields}
     root = ET.Element("Widget", version="2", screenWidth=str(int(c.get("预览宽度",1080))), scaleByDensity="false",
                       frameRate=str(int(c["帧率"])), useVariableUpdater=("Battery," if "bat" in fields else "")+("DateTime.Second" if c["显示秒"] else "DateTime.Minute"))

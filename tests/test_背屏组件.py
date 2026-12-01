@@ -447,3 +447,28 @@ def test_real_font_weights_are_rendered_per_widget(tmp_path):
     clockwork.build_clock(tmp_path, config, bridge.selected_clock_fonts({'type':'image'}, project))
     second = Image.open(tmp_path/'assets/clock_time_num_8.png').getchannel('A')
     assert sum(first.getdata()) > sum(second.getdata())
+
+
+def test_graphic_widgets_keep_dynamic_inputs_and_manifest_assets(tmp_path):
+    project = project_for('battery','goal','weather')
+    for key, mode in (('time','analog'),('battery','battery'),('goal','ring'),('weather','weather')):
+        widget_for(project['widgets'],key)['graphic'] = {**clockwork.WIDGET_DATA['artDefaults']['graphic'],'mode':mode}
+    widget_for(project['widgets'],'time')['seconds'] = True
+    config = bridge.config_for(project,{'width':976,'height':596,'name':'测试机型'})
+    (tmp_path/'assets').mkdir()
+    clock = clockwork.build_clock(tmp_path,config,{role:(font_data(),{}) for role in clockwork.ROLES})
+    assert all((tmp_path/name).is_file() for name in clock['assets'])
+    rows = {row['key']:row for row in clock['rows']}
+    values = clockwork.field_values(datetime(2026,12,1,15,30,45),{'bat':24,'goal':150,'wx':1,'temp':-5})
+    assert clockwork.row_parts(rows['battery'],values)[1][0][0]=='assets/graphic_battery_24.png'
+    assert clockwork.row_parts(rows['goal'],values)[1][0][0]=='assets/graphic_goal_100.png'
+    assert [seg.get('f') for seg in rows['weather']['segments'] if 'f' in seg]==['wx','temp']
+    layer = {'asset':'assets/base.png','x':488,'y':298,'w':976,'h':596,'motion':1,'rotation':0,'id':1}
+    tree = ET.fromstring(converter.make_manifest(976,596,[layer],config,clock))
+    assert tree.get('useVariableUpdater')=='Battery,DateTime.Second'
+    for group in ('MiSteps','WeatherProvider'):
+        assert tree.find(f"VariableBinders/ContentProviderBinder[@name='{group}']") is not None
+    hand = tree.find("Group[@name='clock_time']/Image[@src='assets/analog_h.png']")
+    assert evaluate(hand.get('rotation'),{'hour24':15,'minute':30})==105
+    battery = tree.find("Group[@name='clock_battery']/Image")
+    assert evaluate(battery.get('srcid'),{'battery_level':24})==24

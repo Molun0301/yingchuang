@@ -13,6 +13,7 @@ import sys
 
 from fontTools.ttLib import TTFont, TTLibError
 from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont
+from 组件图形 import analog_row, hand_angle, meter_row, weather_icon
 
 
 ROLES = ("星期", "日期", "时间")
@@ -498,11 +499,16 @@ def seq_row(stage, font, key, tokens, color, style, language="zh", spacing=0):
             file = f"assets/w_{key}_s{index}.png"
             row["segments"].append({"t": "s", "asset": file, "w": write_text(stage, file, token[1], font, height, bounds, color, style)})
             assets.append(file)
-        elif token[0] == "c":
+        elif token[0] in ("c","i"):
             choices = field_choices(token[1], language)
             files = [f"assets/w_{key}_c{index}_{i}.png" for i in range(len(choices))]
-            widths = [write_text(stage, file, text, font, height, bounds, color, style)
-                      for file, text in zip(files, choices)]
+            if token[0] == "i":
+                widths = [max(height, 8)] * len(choices)
+                for code,file in enumerate(files):
+                    weather_icon(stage,file,code,widths[code],height,style[0],color)
+            else:
+                widths = [write_text(stage, file, text, font, height, bounds, color, style)
+                          for file, text in zip(files, choices)]
             row["segments"].append({"t": "c", "f": token[1], "src": f"assets/w_{key}_c{index}.png", "assets": files, "ws": widths})
             assets += files
         else:
@@ -548,7 +554,11 @@ def build_clock(stage, config, selected, on_font=None):
         custom = layout.get(key, {})
         language = week_language if key == "week" else custom.get("language", "zh")
         size = int(round(custom.get("size", defaults.get(key, spec["size"]))))
+        graphic = custom.get("graphic", WIDGET_DATA["artDefaults"]["graphic"])
+        mode = graphic.get("mode", "text")
         tokens = None if key in CORE_KEYS else widget_tokens(key, custom)
+        if key == "weather" and mode == "weather":
+            tokens = [("i","wx"),("s"," "),("n","temp",0,1),("s","°")]
         if tokens is not None and not tokens:
             continue
         needed = glyphs[key] if tokens is None else token_glyphs(tokens, language)
@@ -578,7 +588,13 @@ def build_clock(stage, config, selected, on_font=None):
         name = next((role for role, value in ROLE_KEYS.items() if value == key), label)
         audit[name] = {**source, "字体内名": family, "SHA-256": sha256(used).hexdigest(), "字号": size, "输出文字颜色": color, "实际字重": face["weight"], "集合序号": font.index,
                        **({"提醒": notice} if notice else {})}
-        if key == "week":
+        if key == "time" and mode == "analog":
+            row, files = analog_row(stage, size, color, graphic, config["显示秒"])
+            assets.extend(files)
+        elif (key == "battery" and mode in {"battery","bar"}) or (key == "goal" and mode == "ring"):
+            row, files = meter_row(stage, key, mode, size, color)
+            assets.extend(files)
+        elif key == "week":
             bounds = ink_bounds(font, words)
             width = max(ink_width(font, text) for text in words) + 2
             height = math.ceil((bounds[1]-bounds[0]) / RASTER_SCALE)
@@ -601,11 +617,11 @@ def build_clock(stage, config, selected, on_font=None):
         else:
             row, files = seq_row(stage, font, key, tokens, color, style, language, art.get("spacing", 0))
             assets += files
-        if key in ("date", "time"):
+        if "pieces" in row:
             assets += row["digits"] + [part["asset"] for part in row["pieces"] if "asset" in part]
         row["fontFace"] = face
         row["size"] = size
-        if style[0]:row["pad"] = style[0]
+        if style[0] and "visual" not in row:row["pad"] = style[0]
         row["language"] = language
         rows.append(row)
     # 三行时钟的默认竖向排布，仅在没有逐行排版时使用。
@@ -655,6 +671,13 @@ def field_values(now, samples):
 
 def row_parts(row, values):
     """与 core/组件绘制.cjs 的 rowParts 相同：返回总宽及各片段 (文件, 相对整行中心的 x, 宽)。"""
+    if "visual" in row:
+        spec = row["visual"]
+        files = spec["assets"]
+        if spec["kind"] == "meter":
+            index = max(0,min(100,math.floor(values[spec["field"]]+.5)))
+            files = [files[index]]
+        return row["w"], [(file,0,row["w"]) for file in files]
     if "weekdays" in row:
         return row["w"], [(row["weekdays"][values["w"]], 0, row["w"])]
     if "segments" not in row:
@@ -693,9 +716,10 @@ def row_parts(row, values):
 def draw_clock(canvas, stage, clock, center_x, center_y, unit, samples=None):
     values = field_values(datetime.now().astimezone(), samples)
 
-    def paint(file, x, y, w, h):
+    def paint(file, x, y, w, h, angle=0):
         with Image.open(stage/file) as image:
             bitmap = image.convert("RGBA").resize((max(1,round(w*unit)),max(1,round(h*unit))), Image.Resampling.LANCZOS)
+        if angle: bitmap = bitmap.rotate(-angle, resample=Image.Resampling.BICUBIC)
         canvas.alpha_composite(bitmap, (round(x-bitmap.width/2),round(y-bitmap.height/2)))
 
     for item in clock.get("decorations", []):
@@ -731,4 +755,6 @@ def draw_clock(canvas, stage, clock, center_x, center_y, unit, samples=None):
         for i, (file, x, w) in enumerate(parts):
             part = row["pieces"][i] if "pieces" in row else {}
             margin = 2 * part.get("pad", row.get("pad", 0))
-            paint(file, cx + x*unit, y + part.get("y", 0)*unit, w+margin, part.get("h", row["h"])+margin)
+            hands = row.get("visual", {}).get("hands", [])
+            angle = hand_angle(hands[i-1],values) if hands and i else 0
+            paint(file, cx + x*unit, y + part.get("y", 0)*unit, w+margin, part.get("h", row["h"])+margin, angle)
