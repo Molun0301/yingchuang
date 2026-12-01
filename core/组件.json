@@ -1,5 +1,61 @@
 {
   "说明": "背屏组件定义。fields 为数据字段：maml 是背屏端表达式，sample 是电脑预览用的示例值；widgets 的 format 为带单位或标签的显示格式，bare 为只显示数值的格式。数据来源见 docs 开发文档 19背屏组件。",
+  "artDefaults": {
+    "art": {
+      "face": 0,
+      "weight": null,
+      "spacing": 0,
+      "outline": {
+        "enabled": false,
+        "color": "",
+        "width": 2
+      },
+      "shadow": {
+        "enabled": false,
+        "color": "",
+        "angle": 90,
+        "distance": 3,
+        "blur": 4,
+        "opacity": 0.45
+      },
+      "plate": {
+        "enabled": false,
+        "color": "#151820",
+        "opacity": 0.55,
+        "padding": 8,
+        "radius": 9
+      }
+    },
+    "clockDesign": {
+      "layout": "horizontal",
+      "hour": {
+        "scale": 1,
+        "color": ""
+      },
+      "minute": {
+        "scale": 1,
+        "color": ""
+      },
+      "second": {
+        "scale": 1,
+        "color": ""
+      }
+    },
+    "graphic": {
+      "mode": "text",
+      "dial": "ring",
+      "hands": "classic",
+      "ticks": "hour"
+    },
+    "grade": {
+      "brightness": 0,
+      "contrast": 0,
+      "saturation": 0,
+      "warmth": 0,
+      "preset": "none",
+      "strength": 1
+    }
+  },
   "categories": [
     { "key": "time", "name": "时间日期" },
     { "key": "health", "name": "运动健康" },

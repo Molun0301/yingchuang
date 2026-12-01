@@ -466,6 +466,9 @@ def config_for(project, device):
         widget = widgets.get(key, {})
         defaults = {field:spec[field] for field in ("x","y","size","align")}
         defaults.update(label=True,language="en" if key=="week" else "zh",effect="none")
+        art_defaults = clockwork.WIDGET_DATA["artDefaults"]
+        defaults.update(art=art_defaults["art"], graphic=art_defaults["graphic"])
+        if key == "time": defaults["clockDesign"] = art_defaults["clockDesign"]
         if key=="text":defaults["text"]=spec["sample"]
         rows[key] = {"visible":project["showWidgets"] and key in widgets,
                      **{field:widget.get(field,value) for field,value in defaults.items()}}
@@ -478,6 +481,8 @@ def config_for(project, device):
               "感应幅度": motion.get("amount",.02), "感应灵敏度": motion.get("sensitivity",4),
               "平滑系数": motion.get("smoothing",.16), "纵向感应比例": motion.get("vertical",.3),
               "帧率": motion.get("fps",30), "时钟排版": rows,
+              "画面调色": project.get("grade", clockwork.WIDGET_DATA["artDefaults"]["grade"]),
+              "组件底板组": project.get("plateGroups", []), "装饰图层": project.get("decorations", []),
               "视频音量": project.get("properties",{}).get("__videoVolume",0),
               "时钟颜色": {key:widget.get("color","") for key,widget in widgets.items()},
               "导出画质": project.get("export",{}).get("quality","standard")})

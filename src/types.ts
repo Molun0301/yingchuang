@@ -5,15 +5,29 @@ export type WidgetKey = (typeof import('../core/组件.json'))['widgets'][number
 export type RowKey = WidgetKey;
 export type Align = 'left' | 'center' | 'right';
 export type WidgetEffect = 'none' | 'shadow' | 'outline';
-/** 一个组件的全部设置（作品 v2）。font、color 为空：时间、日期、星期沿用壁纸原有的，其余组件跟随时间组件 */
+export type PlateStyle = { enabled: boolean; color: string; opacity: number; padding: number; radius: number };
+export type WidgetArt = { face: number; weight: number | null; spacing: number;
+  outline: { enabled: boolean; color: string; width: number };
+  shadow: { enabled: boolean; color: string; angle: number; distance: number; blur: number; opacity: number }; plate: PlateStyle };
+export type ClockPartStyle = { scale: number; color: string };
+export type ClockDesign = { layout: 'horizontal' | 'stacked'; hour: ClockPartStyle; minute: ClockPartStyle; second: ClockPartStyle };
+export type GraphicStyle = { mode: 'text' | 'battery' | 'bar' | 'ring' | 'weather' | 'analog';
+  dial: 'none' | 'ring' | 'solid'; hands: 'classic' | 'slim'; ticks: 'none' | 'hour' | 'minute' };
+export type PlateGroup = { id: string; members: WidgetKey[]; plate: PlateStyle };
+export type ColorGrade = { brightness: number; contrast: number; saturation: number; warmth: number;
+  preset: 'none' | 'mono' | 'film' | 'cool'; strength: number };
+export type Decoration = { id: string; kind: 'line' | 'circle' | 'border' | 'gradient' | 'png'; x: number; y: number;
+  width: number; height: number; color: string; endColor: string; opacity: number; thickness: number; angle: number; file?: string };
+export type SavedStyle = { id: string; name: string; font: string; color: string; art: WidgetArt };
+/** 一个组件的全部设置（作品 v3）。font、color 为空：时间、日期、星期沿用壁纸原有的，其余组件跟随时间组件 */
 export type Widget = { key: WidgetKey; x: number; y: number; size: number; align: Align; font: string; color: string; effect: WidgetEffect;
-  language: 'zh' | 'en'; label: boolean; text?: string; hourFormat?: 'auto' | '24' | '12'; seconds?: boolean };
+  art: WidgetArt; graphic: GraphicStyle; clockDesign?: ClockDesign; language: 'zh' | 'en'; label: boolean; text?: string; hourFormat?: 'auto' | '24' | '12'; seconds?: boolean };
 export type Framing = { scale: number; x: number; y: number; flip: boolean };
 export type Motion = { amount: number; sensitivity: number; smoothing: number; vertical: number; fps: number };
 /** 导出选项；duration、fps、loop、fade 只用于录制模式 */
 export type ExportSettings = { mode: 'layers' | 'record'; quality: 'compact' | 'standard' | 'high'; timeVariation: boolean; duration: number; fps: number; loop: boolean; fade: number };
 /** 作品：对一张壁纸的全部编辑，与机型无关（机型是全局设置） */
-export type Project = { version: 2; framing: Framing; showWidgets: boolean; widgets: Widget[]; motion: Motion;
+export type Project = { version: 3; grade: ColorGrade; plateGroups: PlateGroup[]; decorations: Decoration[]; framing: Framing; showWidgets: boolean; widgets: Widget[]; motion: Motion;
   properties: Record<string, unknown>; layers: Record<string, Record<string, unknown>>; export: ExportSettings };
 export type TemplateWidget = Pick<Widget, 'key' | 'x' | 'y' | 'size' | 'align'>;
 export type Template = { id: string; name: string; builtin?: boolean; createdAt?: number;
@@ -30,7 +44,7 @@ export type Build = { id: string; themeId: string; title: string; deviceId: stri
   timeVariation: boolean; createdAt: number; file: string; size: number; notes: number; preview: string; fileExists: boolean; folderAvailable: boolean };
 export type BuildReport = { notes: string[]; restored: string[]; layers: number; raw: Record<string, unknown> };
 export type Settings = { roots: string[]; outputDirectory: string; deviceId: string; appearance?: Partial<Appearance>; timeVariationNotice?: boolean };
-export type AppState = { themes: Theme[]; roots: string[]; favorites: string[]; templates: Template[]; settings: Settings; devices: Device[];
+export type AppState = { themes: Theme[]; roots: string[]; favorites: string[]; templates: Template[]; styles: SavedStyle[]; settings: Settings; devices: Device[];
   queue: QueueItem[]; builds: Build[]; version: string; platform: string };
 export type FontOption = { label: string; value: string };
 /** box：图层在场景里的范围（0～1，左上为原点，[x0, y0, x1, y1]），无法确定时为 null */
