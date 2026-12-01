@@ -7,6 +7,7 @@ import { Segmented, TypeIcon, typeNames, type ToastKind } from '../ui';
 import { model } from './model';
 import { useProject } from './useProject';
 import { cleanError, usePreview } from './usePreview';
+import { readPreviewColors } from "./previewColors";
 import { Stage } from './Stage';
 import { FramingPanel } from './FramingPanel';
 import { WidgetsPanel } from './WidgetsPanel';
@@ -54,6 +55,8 @@ export function Editor({ theme, state, onClose, onState, onToast }: Props) {
   const [tab, setTab] = useState<Tab>('framing'), [selection, setSelection] = useState<WidgetKey[]>([]), [layerId, setLayerId] = useState('');
   const [fonts, setFonts] = useState<FontOption[]>([]), [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const [templatePreview, setTemplatePreview] = useState<Template | null>(null), [focusFont, setFocusFont] = useState<WidgetKey | null>(null);
+  const screen = useRef<HTMLDivElement>(null), sampleRequest = useRef(0);
+  const [sampling,setSampling] = useState<'pick'|'palette'|null>(null), [palette,setPalette] = useState<string[]>([]);
   const [rawGrade, setRawGrade] = useState(false);
   const [playing, setPlaying] = useState(true), [tilt, setTilt] = useState(false), [mask, setMask] = useState(() => localStorage.getItem('yingchuang-camera-mask') !== 'false');
   const [minute, setMinute] = useState<number | null>(null), [timeNotice, setTimeNotice] = useState(false);
@@ -78,6 +81,25 @@ export function Editor({ theme, state, onClose, onState, onToast }: Props) {
   const shown = useMemo(() => project && templatePreview ? model.applyTemplate(project, templatePreview) : project, [project, templatePreview]);
   const preview = usePreview({ theme, data, project: shown, deviceId: device.id, liveView, native: nativeAvailable });
   const update = history.update;
+  const sample = async (point?: {x:number;y:number}) => {
+    const surface=screen.current;
+    if (!surface || !preview.preview) return;
+    const request = ++sampleRequest.current;
+    setSampling('palette');
+    try {
+      const canvas=surface.querySelector('canvas');
+      await new Promise<void>(resolve => {
+        const painted=()=>canvas?.dataset.sampling==='true'||!surface.isConnected||request!==sampleRequest.current ? resolve() : requestAnimationFrame(painted);
+        requestAnimationFrame(painted);
+      });
+      if (!surface.isConnected || request!==sampleRequest.current) return;
+      const colors=await readPreviewColors(surface,point);
+      if (request!==sampleRequest.current) return;
+      if (point) update(p => { const item=p.widgets.find(widget=>widget.key===selection.at(-1)); if (item) item.color=colors[0]; });
+      else setPalette(colors);
+    } catch(error) { onToast(cleanError((error as Error).message),'error'); }
+    finally { if (request===sampleRequest.current) setSampling(null); }
+  };
   useEffect(() => { if (tab === 'layers' && data?.detail.layers.length && !Object.keys(thumbnails).length) void window.yingchuang.layerThumbnails(theme.id).then(setThumbnails).catch(() => {}); }, [tab, Boolean(data)]);
   useEffect(() => { if (tab === 'widgets' && !selection.length && project?.widgets.length) setSelection([project.widgets[0].key]); }, [tab, Boolean(project)]);
 
@@ -113,7 +135,7 @@ export function Editor({ theme, state, onClose, onState, onToast }: Props) {
     const listener = (event: KeyboardEvent) => {
       if (event.defaultPrevented || timeNotice) return;
       const mod = event.ctrlKey || event.metaKey, key = event.key.toLowerCase();
-      if (event.key === 'Escape') { event.preventDefault(); void close(); return; }
+      if (event.key === 'Escape') { event.preventDefault(); if (sampling) { ++sampleRequest.current; setSampling(null); } else void close(); return; }
       if (typing(event.target)) return;
       if (mod && key === 'z') { event.preventDefault(); if (event.shiftKey) history.redo(); else history.undo(); return; }
       if (mod && key === 'y') { event.preventDefault(); history.redo(); return; }
@@ -149,7 +171,7 @@ export function Editor({ theme, state, onClose, onState, onToast }: Props) {
           <button className="icon-button" aria-label="关闭编辑器" onClick={() => void close()}><X size={19}/></button></div></header>
       <div className="editor-body"><div className="preview-panel">
         <div className="preview-glow" style={{ backgroundImage: `url("${theme.preview}")` }}/>
-        <Stage rawGrade={rawGrade} theme={theme} data={data} project={shown} device={device} loadError={loadError} mode={mode} switchable={fullAvailable && nativeAvailable} liveView={liveView}
+        <Stage screen={screen} sampling={sampling} onSample={point=>void sample(point)} rawGrade={rawGrade} theme={theme} data={data} project={shown} device={device} loadError={loadError} mode={mode} switchable={fullAvailable && nativeAvailable} liveView={liveView}
           onMode={value => update(p => { p.export.mode = value; })} timeVariation={project?.export.timeVariation === true} onTimeVariation={toggleTime} preview={preview}
           pinned={pinned.length ? { count: pinned.length, property: data?.properties.find(p => p.key === pinned[0].visibleProperty)?.label || '', onRelease: releasePinned } : undefined}
           playing={playing} onPlaying={setPlaying} tilt={tilt} onTilt={setTilt} mask={mask} onMask={setMask} minute={minute} onMinute={setMinute}
@@ -162,7 +184,8 @@ export function Editor({ theme, state, onClose, onState, onToast }: Props) {
           {tab === 'framing' && <FramingPanel compare={setRawGrade} project={project} update={update} templates={state.templates} onPreviewTemplate={setTemplatePreview}
             onApplyTemplate={template => { update(p => { Object.assign(p, model.applyTemplate(p, template)); }); onToast(`已套用“${template.name}”`, 'info'); }}
             onSaveTemplate={async name => { onState(await window.yingchuang.saveTemplate(name, project)); onToast('排版模板已保存'); }}/>}
-          {tab === 'widgets' && <WidgetsPanel styles={state.styles} onSaveStyle={async (name,key,plate) => {
+          {tab === 'widgets' && <WidgetsPanel palette={palette} sampling={sampling} canSample={Boolean(preview.preview && !preview.busy)}
+            onPickColor={()=>setSampling('pick')} onExtractPalette={()=>void sample()} styles={state.styles} onSaveStyle={async (name,key,plate) => {
             try { onState(await window.yingchuang.saveStyle(theme.id,name,project,key,plate)); onToast('样式已保存'); }
             catch (error) { onToast(cleanError((error as Error).message),'error'); }
           }} onDeleteStyle={async id => onState(await window.yingchuang.deleteStyle(id))}

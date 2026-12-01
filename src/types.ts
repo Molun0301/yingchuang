@@ -74,6 +74,7 @@ export type Bridge = {
   onLibrary(callback: (state: AppState) => void): () => void;
   detail(id: string): Promise<ThemeDetail>; fonts(file?: string): Promise<FontOption[]>;
   /** 自动保存：界面持有作品状态，主进程只负责落盘 */
+  capturePreview(rect: {x:number;y:number;width:number;height:number}): Promise<string>;
   saveProject(id: string, project: Project): Promise<void>;
   livePatch(id: string, project: Project): Promise<LivePatch>;
   /** 只用于视频等非场景壁纸的分层预览；场景壁纸在编辑器里一律实时渲染 */
@@ -83,9 +84,9 @@ export type Bridge = {
   /** 图层缩略图地址，按图层编号索引 */
   layerThumbnails(id: string): Promise<Record<string, string>>;
   favorite(id: string): Promise<Partial<AppState>>;
-  saveTemplate(name: string, project: Project): Promise<Partial<AppState>>; renameTemplate(id: string, name: string): Promise<Partial<AppState>>; deleteTemplate(id: string): Promise<Partial<AppState>>;
   saveStyle(id: string, name: string, project: Project, key: WidgetKey, plate: PlateStyle): Promise<Partial<AppState>>;
   deleteStyle(id: string): Promise<Partial<AppState>>;
+  saveTemplate(name: string, project: Project): Promise<Partial<AppState>>; renameTemplate(id: string, name: string): Promise<Partial<AppState>>; deleteTemplate(id: string): Promise<Partial<AppState>>;
   /** 把模板写进这些壁纸的作品，不转换 */
   applyTemplate(ids: string[], templateId: string): Promise<AppState>;
   settings(settings: Partial<Settings>): Promise<AppState>;

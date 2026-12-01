@@ -1,7 +1,7 @@
 // 组件页：已放到画面上的组件列表 + 添加组件；选中的组件属性紧跟在列表下面。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, X, Check, Info, AlignLeft, AlignCenter, AlignRight, Clock3, CalendarDays, Moon, Footprints, Route, Flame, Activity, Target, CloudSun, Thermometer, Droplets, Wind, Sunrise, Sunset, BatteryMedium, MessageSquare, PhoneMissed, Type } from 'lucide-react';
+import { Pipette, Palette, Plus, X, Check, Info, AlignLeft, AlignCenter, AlignRight, Clock3, CalendarDays, Moon, Footprints, Route, Flame, Activity, Target, CloudSun, Thermometer, Droplets, Wind, Sunrise, Sunset, BatteryMedium, MessageSquare, PhoneMissed, Type } from 'lucide-react';
 import type { ClockRow, FontOption, PlateStyle, Project, SavedStyle, ThemeDetail, Widget, WidgetKey } from '../types';
 import { ColorWell, ResetButton, Slider, Toggle } from '../controls';
 import { Select } from '../Select';
@@ -10,10 +10,10 @@ import { definitions, model, widgetSpec } from './model';
 
 export const widgetIcons: Record<WidgetKey, typeof Clock3> = { time: Clock3, date: CalendarDays, week: CalendarDays, lunar: Moon, steps: Footprints, distance: Route, calories: Flame, active: Activity, goal: Target, weather: CloudSun, temperature: Thermometer, range: Thermometer, humidity: Droplets, air: Wind, sunrise: Sunrise, sunset: Sunset, battery: BatteryMedium, sms: MessageSquare, calls: PhoneMissed, text: Type };
 
-type Props = { styles: SavedStyle[]; onSaveStyle: (name:string,key:WidgetKey,plate:PlateStyle)=>Promise<void>; onDeleteStyle: (id:string)=>Promise<void>; project: Project; update: (change: (project: Project) => void, key?: string) => void; data: ThemeDetail; fonts: FontOption[]; onFonts: (fonts: FontOption[]) => void;
+type Props = { palette:string[]; canSample:boolean; sampling:"pick"|"palette"|null; onPickColor:()=>void; onExtractPalette:()=>void; styles: SavedStyle[]; onSaveStyle: (name:string,key:WidgetKey,plate:PlateStyle)=>Promise<void>; onDeleteStyle: (id:string)=>Promise<void>; project: Project; update: (change: (project: Project) => void, key?: string) => void; data: ThemeDetail; fonts: FontOption[]; onFonts: (fonts: FontOption[]) => void;
   rows: ClockRow[]; selection: WidgetKey[]; onSelect: (keys: WidgetKey[]) => void; focusFont: WidgetKey | null; onFocused: () => void };
 
-export function WidgetsPanel({ styles, onSaveStyle, onDeleteStyle, project, update, data, fonts, onFonts, rows, selection, onSelect, focusFont, onFocused }: Props) {
+export function WidgetsPanel({ palette, canSample, sampling, onPickColor, onExtractPalette, styles, onSaveStyle, onDeleteStyle, project, update, data, fonts, onFonts, rows, selection, onSelect, focusFont, onFocused }: Props) {
   const [styleName, setStyleName] = useState("");
   const [adding, setAdding] = useState(false), [position, setPosition] = useState<React.CSSProperties>({});
   const fontField = useRef<HTMLLabelElement>(null), addButton = useRef<HTMLButtonElement>(null), picker = useRef<HTMLDivElement>(null);
@@ -144,7 +144,13 @@ export function WidgetsPanel({ styles, onSaveStyle, onDeleteStyle, project, upda
       {(widget.key === 'time' || widget.key === 'date' || ('format' in spec && /\{(?!wx|air|lm|ld)/.test(spec.format!))) &&
         <Slider label="数字间距" min={0} max={30} value={widget.art.spacing} onChange={spacing => change({ art: { ...widget.art, spacing } }, 'spacing')}/>}
       <div className="color-field"><span>颜色</span><div className="color-controls"><ColorWell label={`${spec.name}颜色`} value={widget.color || (core ? data.detail.sourceColors?.[widget.key] : timeColor || data.detail.sourceColors?.time) || '#ffffff'} onChange={value => change({ color: value }, 'widget-color')}/>
-        <ResetButton label={core ? '使用壁纸原颜色' : '跟随时间颜色'} onClick={() => change({ color: '' })}/></div></div>
+        <ResetButton label={core ? '使用壁纸原颜色' : '跟随时间颜色'} onClick={() => change({ color: '' })}/>
+        <button className="icon-button" aria-label="吸管取色" title="点选壁纸上的颜色" disabled={!canSample || Boolean(sampling)} onClick={onPickColor}><Pipette size={15}/></button>
+        <button className="icon-button" aria-label="提取配色" title="从当前壁纸画面提取配色" disabled={!canSample || Boolean(sampling)} onClick={onExtractPalette}><Palette size={15}/></button>
+      </div></div>
+      {sampling==='pick' && <div className="hint" role="status">点击画面取色，Esc 退出</div>}
+      {palette.length > 0 && <div className="preview-palette">{palette.map(color=><button key={color} type="button"
+        title={color} aria-label={'使用 '+color} style={{background:color}} onClick={()=>change({color},'widget-color')}/>)}</div>}
       <Toggle label="描边" checked={widget.art.outline.enabled} onChange={enabled => setOutline({enabled})}/>
       {widget.art.outline.enabled && <>
         <div className="color-field"><span>描边颜色</span><ColorWell label="描边颜色" value={widget.art.outline.color || contrast} onChange={color => setOutline({color})}/></div>

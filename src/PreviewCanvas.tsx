@@ -8,7 +8,7 @@ const rowParts: (row:ClockRow, values:Record<string,number>)=>{w:number;parts:{f
 const samples=Object.fromEntries(Object.entries(definitions.fields).filter(([,field])=>'sample' in field).map(([key,field])=>[key,(field as {sample:number}).sample]));
 
 /** live 存在时画面来自实时渲染页：画布透明，只绘制组件与辅助线，并把取景位置同步给下方的渲染层 */
-type Props = { gradeFilter?: string; preview: Preview|null; project: Project; device: Device; poster: string; playing: boolean; tilt: boolean; mask: boolean;
+type Props = { sampling: boolean; gradeFilter?: string; preview: Preview|null; project: Project; device: Device; poster: string; playing: boolean; tilt: boolean; mask: boolean;
   /** 选中的组件，可多选（Shift 点选） */
   selection: WidgetKey[]; onSelect:(keys:WidgetKey[])=>void;
   /** 取景与组件位置的修改；key 相同的连续修改合成一步撤销 */
@@ -162,7 +162,7 @@ export function PreviewCanvas(props:Props) {
     let token=0,last=0,lastPaint=0;
     function draw(now:number){
       token=requestAnimationFrame(draw);
-      const {preview,project,device,playing,tilt,mask,selection,layers}=current.current;
+      const {preview,project,device,playing,tilt,mask,selection,layers,sampling}=current.current;
       const node=canvas.current,ctx=node?.getContext('2d');
       if(!preview||!node||!ctx)return;
       const live=current.current.live;
@@ -216,6 +216,8 @@ export function PreviewCanvas(props:Props) {
         ctx.drawImage(image,-layer.w*scale/2,-layer.h*scale/2,layer.w*scale,layer.h*scale);
         ctx.restore();
       }
+      node.dataset.sampling=String(sampling);
+      if (sampling) return;
       if(layers?.selected&&!tilt){
         const box=layerBox(layers.items.find(item=>item.id===layers.selected),preview,framing.flip);
         if(box){ctx.save();ctx.strokeStyle='rgba(92,139,255,.95)';ctx.lineWidth=2;ctx.setLineDash([7,5]);ctx.strokeRect(box.x,box.y,box.w,box.h);ctx.restore();}

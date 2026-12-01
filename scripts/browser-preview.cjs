@@ -3,7 +3,7 @@ const http=require('node:http');
 const fs=require('node:fs/promises');
 const {createReadStream}=require('node:fs');
 const path=require('node:path');
-const aliases={bootstrap:'bootstrap',refresh:'refresh',detail:'detail',fonts:'fonts',saveProject:'save-project',
+const aliases={bootstrap:'bootstrap',refresh:'refresh',detail:'detail',fonts:'fonts',capturePreview:'capture-preview',saveProject:'save-project',
   livePatch:'live-patch',preview:'preview',previewMotion:'preview-motion',prefetch:'prefetch',clock:'clock',cancelPreview:'cancel-preview',
   layerThumbnails:'layer-thumbnails',favorite:'favorite',saveStyle:'save-style',deleteStyle:'delete-style',saveTemplate:'save-template',renameTemplate:'rename-template',
   deleteTemplate:'delete-template',applyTemplate:'apply-template',settings:'settings',chooseDirectory:'choose-directory',
