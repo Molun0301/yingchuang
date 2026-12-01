@@ -711,9 +711,11 @@ def selected_clock_fonts(theme,project):
 
 
 def prepare_clock(request,config):
-    if not request["project"]["showWidgets"]: return None,None
     theme,project = request["theme"],request["project"]
-    selected = selected_clock_fonts(theme,project)
+    show_widgets = project["showWidgets"]
+    decorations = config["装饰图层"]
+    if not show_widgets and not decorations: return None,None
+    selected = selected_clock_fonts(theme,project) if show_widgets else {}
     auto_format = config["时制"]=="auto"
     if auto_format:config["时制"]="24"
     if theme["type"]=="scene" and flat_scene(theme):
@@ -750,7 +752,7 @@ def prepare_clock(request,config):
             clockwork.build_clock(stage, config, selected, on_font=save_font)
         if not data: raise converter.ConversionError("没有可保存的组件字体。")
         return data
-    key = digest({"version":CACHE_VERSION,"font":{k:sha256(x[0]).hexdigest() if x[0] else None for k,x in selected.items()},
+    key = digest({"version":CACHE_VERSION,"showWidgets":show_widgets,"font":{k:sha256(x[0]).hexdigest() if x[0] else None for k,x in selected.items()},
                   "sources":[x[1] for x in selected.values()],"config":{k:v for k,v in config.items() if k!="组件示例"}})
     root = Path(request["cacheRoot"])/"clocks"/key
     file = root/"字形.json"
@@ -758,7 +760,12 @@ def prepare_clock(request,config):
     root.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="clock-",dir=request["scratchRoot"]) as temp:
         stage=Path(temp)/"data"; (stage/"assets").mkdir(parents=True)
-        clock = clockwork.build_clock(stage,config,selected)
+        clock = clockwork.build_clock(stage,config,selected) if show_widgets else {
+            "rows":[], "assets":[], "fonts":{}, "height":1, "half_width":176, "margin":12}
+        if decorations:
+            from 装饰图层 import decoration_assets
+            clock["decorations"] = decoration_assets(stage, decorations, config)
+            clock["assets"].extend(item["asset"] for item in clock["decorations"])
         atomic_json(stage/"字形.json",clock)
         commit_cache(stage,root,"字形.json")
     return root,clock

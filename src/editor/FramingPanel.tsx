@@ -1,6 +1,7 @@
 // 画面页：取景、翻转、感应与动效、排版模板（悬停预览、点击套用、保存当前排版）。
 import { useState } from 'react';
 import { Check, ChevronRight, Plus, X } from 'lucide-react';
+import { DecorationPanel } from "./DecorationPanel";
 import { GradeControls } from "./GradeControls";
 import type { Project, Template } from '../types';
 import { ResetButton, Slider, Toggle } from '../controls';
@@ -8,9 +9,9 @@ import { Select } from '../Select';
 import { TemplateThumbnail } from '../TemplateThumbnail';
 
 type Props = { project: Project; update: (change: (project: Project) => void, key?: string) => void; templates: Template[];
-  compare: (raw:boolean) => void; onPreviewTemplate: (template: Template | null) => void; onApplyTemplate: (template: Template) => void; onSaveTemplate: (name: string) => Promise<void> };
+  onError: (error:Error)=>void; compare: (raw:boolean) => void; onPreviewTemplate: (template: Template | null) => void; onApplyTemplate: (template: Template) => void; onSaveTemplate: (name: string) => Promise<void> };
 
-export function FramingPanel({ project, update, templates, compare, onPreviewTemplate, onApplyTemplate, onSaveTemplate }: Props) {
+export function FramingPanel({ project, update, templates, compare, onError, onPreviewTemplate, onApplyTemplate, onSaveTemplate }: Props) {
   const [naming, setNaming] = useState(false), [name, setName] = useState('');
   return <>
     <div className="inspector-section"><div className="section-title">取景<ResetButton label="重置取景" onClick={() => update(p => { p.framing.scale = 1.06; p.framing.x = .5; p.framing.y = .5; })}/></div>
@@ -19,6 +20,7 @@ export function FramingPanel({ project, update, templates, compare, onPreviewTem
         <label>垂直<input aria-label="垂直取景" type="number" min={0} max={100} value={Math.round(project.framing.y * 100)} onChange={e => update(p => { p.framing.y = Number(e.target.value) / 100; }, 'framing-y')}/></label></div>
       <Toggle label="水平翻转" checked={project.framing.flip} onChange={v => update(p => { p.framing.flip = v; })}/>
     </div>
+    <DecorationPanel project={project} update={update} onError={onError}/>
     <GradeControls grade={project.grade} onChange={(patch,key) => update(p => { Object.assign(p.grade, patch); },key)} compare={compare}/>
     <details className="inspector-section advanced" open><summary><ChevronRight size={14}/>感应与动效</summary>
       <Slider label="感应幅度" value={project.motion.amount * 100} min={0} max={10} step={.1} digits={1} suffix="%" onChange={v => update(p => { p.motion.amount = v / 100; }, 'amount')}/>

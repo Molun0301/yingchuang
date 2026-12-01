@@ -105,7 +105,19 @@
     }
   }
 
-  const api = { lunar, values, rowParts, widgetText, paintRow, paintPlates };
+  function paintDecorations(ctx, images, decorations, width, height, unit) {
+    for (const item of decorations) {
+      const image = images.get(item.asset);
+      if (!image) continue;
+      const w = item.width*unit, h = item.height*unit;
+      ctx.save();
+      ctx.globalAlpha = item.opacity;
+      ctx.drawImage(image,item.x*width-w/2,item.y*height-h/2,w,h);
+      ctx.restore();
+    }
+  }
+
+  const api = { lunar, values, rowParts, widgetText, paintRow, paintPlates, paintDecorations };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.YingchuangWidgets = api;
 })(globalThis);

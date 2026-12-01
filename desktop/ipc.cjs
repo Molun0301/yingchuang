@@ -1,4 +1,6 @@
 const fs = require('node:fs/promises');
+const path = require('node:path');
+const {randomUUID} = require('node:crypto');
 const devices = require('./devices.json');
 const { fullAvailable } = require('./library.cjs');
 
@@ -91,6 +93,15 @@ function installIpc({ipcMain,getWindow,dialog,shell,store,library,projects,resou
     return purpose==='output'?state():scan();
   });
   handle('remove-directory',folder=>{store.update(data=>{data.settings.roots=data.settings.roots.filter(item=>item!==folder);});return scan();});
+  handle('import-decoration',async()=>{
+    const selection=await dialog.showOpenDialog(getWindow(),{title:'导入透明 PNG',properties:['openFile'],filters:[{name:'PNG 图片',extensions:['png']}]});
+    if (selection.canceled) return null;
+    const directory=path.join(path.dirname(store.file),'装饰素材');
+    await fs.mkdir(directory,{recursive:true});
+    const file=path.join(directory,randomUUID()+'.png');
+    await fs.copyFile(selection.filePaths[0],file);
+    return file;
+  });
   handle('choose-file',async kind=>{
     const selection=await dialog.showOpenDialog(getWindow(),{title:kind==='font'?'选择字体':kind==='directory'?'选择目录':'选择文件',properties:[kind==='directory'?'openDirectory':'openFile'],
       filters:kind==='font'?[{name:'字体',extensions:['ttf','otf','ttc']}]:kind==='audio-preview'?[{name:'音频',extensions:['mp3','wav','ogg','m4a','flac','aac']}]:[{name:'所有文件',extensions:['*']}]});

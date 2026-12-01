@@ -679,6 +679,10 @@ def add_clock(root, layout, config):
     from 背屏时钟 import digit_expression
     if config.get("时钟排版"):
         element(root, "Var", name="clock_unit", expression="min(#view_width/976,#view_height/596)")
+        for item in layout.get("decorations", []):
+            element(root, "Image", src=item["asset"], x=f"#view_width*{number(item['x'])}", y=f"#view_height*{number(item['y'])}",
+                    w=f"{number(item['width'])}*#clock_unit", h=f"{number(item['height'])}*#clock_unit",
+                    align="center", alignV="center", alpha=round(item["opacity"]*255), antiAlias="true")
         plates = [spec for spec in layout.get("plates", []) if spec["plate"]["enabled"]]
         lines, boxes = [], {}
         for row in layout["rows"]:
@@ -1023,7 +1027,7 @@ def write_product(stage, sw, sh, layers, config, name, restored, notes, details,
     (stage/"manifest.xml").write_bytes(manifest)
     title=name+(" · 动效背屏" if restored else " · 感应背屏")
     description="支持分层视差和点击居中。"
-    if clock is not None:
+    if clock and clock["rows"]:
         description="自定义星期、日期和时间排版。"+description
     if restored:
         description+=" 动效包括"+ "、".join(restored[:10])+"。"
@@ -1055,7 +1059,7 @@ def write_product(stage, sw, sh, layers, config, name, restored, notes, details,
     notes=[*notes,*[warning["message"] for warning in (clock or {}).get("warnings",[])]]
     report={"壁纸":name,"输入类型":source_type,"结果":"已生成，未做手机验收","图层数量":len(layers),
             "恢复效果":restored,"效果详情":details,"未迁移及注意事项":list(dict.fromkeys(notes)),
-            "目标":"小米 18 Pro Max，RearEye 导入包","时钟":"按编辑器排版" if clock else "未添加",
+            "目标":"小米 18 Pro Max，RearEye 导入包","时钟":"按编辑器排版" if clock and clock["rows"] else "未添加",
             "字体来源":clock["fonts"] if clock else {}, "配置":config}
     (stage/"转换报告.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     (stage/"配置.json").write_text(json.dumps(config,ensure_ascii=False,indent=2),encoding="utf-8")

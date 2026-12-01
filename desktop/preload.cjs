@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('yingchuang',{
   saveStyle:(...args)=>invoke('save-style',...args),deleteStyle:id=>invoke('delete-style',id),
   renameTemplate:(id,name)=>invoke('rename-template',id,name),deleteTemplate:id=>invoke('delete-template',id),applyTemplate:(ids,id)=>invoke('apply-template',ids,id),
   settings:settings=>invoke('settings',settings),chooseDirectory:purpose=>invoke('choose-directory',purpose),
+  importDecoration:()=>invoke('import-decoration'),
   removeDirectory:folder=>invoke('remove-directory',folder),chooseFile:kind=>invoke('choose-file',kind),
   enqueue:input=>invoke('enqueue',input),cancelQueue:id=>invoke('cancel-queue',id),clearQueue:()=>invoke('clear-queue'),
   onQueue:callback=>listen('queue-change',callback),onBuilds:callback=>listen('builds-change',callback),

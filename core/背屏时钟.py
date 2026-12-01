@@ -698,6 +698,12 @@ def draw_clock(canvas, stage, clock, center_x, center_y, unit, samples=None):
             bitmap = image.convert("RGBA").resize((max(1,round(w*unit)),max(1,round(h*unit))), Image.Resampling.LANCZOS)
         canvas.alpha_composite(bitmap, (round(x-bitmap.width/2),round(y-bitmap.height/2)))
 
+    for item in clock.get("decorations", []):
+        w,h = (max(1,round(item[key]*unit)) for key in ("width","height"))
+        with Image.open(stage/item["asset"]) as source:
+            image = source.convert("RGBA").resize((w,h), Image.Resampling.LANCZOS)
+        image.putalpha(image.getchannel("A").point(lambda alpha:round(alpha*item["opacity"])))
+        canvas.alpha_composite(image,(round(item["x"]*canvas.width-w/2),round(item["y"]*canvas.height-h/2)))
     positioned = []
     for row in clock["rows"]:
         if row.get("visible") is False: continue

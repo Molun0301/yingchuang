@@ -64,7 +64,7 @@ export type SceneLayer = { id: string | number; name?: string; asset: string; vi
 export type ClockRow = { fontFace?: FontFaceInfo; key: RowKey; size: number; w: number; h: number; y: number; language?: 'zh' | 'en'; nx?: number; ny?: number; visible?: boolean; sourceVisible?: boolean; align?: string;
   kind?: string; weekdays?: string[]; digits?: string[]; pieces?: { x: number; w: number; digit?: string; asset?: string }[]; hourFormat?: string;
   segments?: Record<string, unknown>[]; digitW?: number; dot?: { asset: string; w: number }; minus?: { asset: string; w: number }; pad?: number };
-export type Clock = { rows: ClockRow[]; assets: string[]; height: number; half_width: number; margin: number; fonts: Record<string, Record<string, unknown>>; warnings?: { key: RowKey; message: string }[] };
+export type Clock = { decorations?: (Pick<Decoration, "width"|"height"|"x"|"y"|"opacity"> & {asset:string})[]; rows: ClockRow[]; assets: string[]; height: number; half_width: number; margin: number; fonts: Record<string, Record<string, unknown>>; warnings?: { key: RowKey; message: string }[] };
 export type Preview = { width: number; height: number; title: string; layers: SceneLayer[]; restored: string[]; notes: string[];
   assetRoot: string; clockRoot: string; clock: Clock | null; config: Record<string, unknown>; videoSpeed?: number; progressive?: boolean; clockError?: string; background?: string;
   details?: Record<string, unknown> };
@@ -90,6 +90,7 @@ export type Bridge = {
   /** 把模板写进这些壁纸的作品，不转换 */
   applyTemplate(ids: string[], templateId: string): Promise<AppState>;
   settings(settings: Partial<Settings>): Promise<AppState>;
+  importDecoration(): Promise<string | null>;
   chooseDirectory(purpose: string): Promise<AppState | null>; removeDirectory(folder: string): Promise<AppState>; chooseFile(kind: string): Promise<string | null>;
   /** 按各自作品和全局机型转换，返回整个队列 */
   enqueue(input: { ids: string[] }): Promise<QueueItem[]>; cancelQueue(id?: string): Promise<QueueItem[]>; clearQueue(): Promise<QueueItem[]>;

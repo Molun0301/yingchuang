@@ -176,6 +176,7 @@ function drawClock(date) {
   const half = clock.half_width*unit + clock.margin;
   const x = clamp(canvas.width*config['文字中心位置'], left+half, canvas.width-half);
   const y = canvas.height/2;
+  YingchuangWidgets.paintDecorations(ctx, images, clock.decorations || [], canvas.width, canvas.height, unit);
   const samples = config['组件示例'] || {};
   const values = YingchuangWidgets.values(date, samples, samples.lm !== undefined && samples.ld !== undefined ? { lm: samples.lm, ld: samples.ld } : undefined);
   const positioned = [];

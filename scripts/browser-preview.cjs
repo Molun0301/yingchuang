@@ -7,7 +7,7 @@ const aliases={bootstrap:'bootstrap',refresh:'refresh',detail:'detail',fonts:'fo
   livePatch:'live-patch',preview:'preview',previewMotion:'preview-motion',prefetch:'prefetch',clock:'clock',cancelPreview:'cancel-preview',
   layerThumbnails:'layer-thumbnails',favorite:'favorite',saveStyle:'save-style',deleteStyle:'delete-style',saveTemplate:'save-template',renameTemplate:'rename-template',
   deleteTemplate:'delete-template',applyTemplate:'apply-template',settings:'settings',chooseDirectory:'choose-directory',
-  removeDirectory:'remove-directory',chooseFile:'choose-file',enqueue:'enqueue',cancelQueue:'cancel-queue',clearQueue:'clear-queue',
+  removeDirectory:'remove-directory',importDecoration:'import-decoration',chooseFile:'choose-file',enqueue:'enqueue',cancelQueue:'cancel-queue',clearQueue:'clear-queue',
   showBuild:'show-build',openOutput:'open-output',buildReport:'build-report',buildPreview:'build-preview',removeBuild:'remove-build',
   openTheme:'open-theme',openWorkshop:'open-workshop',windowControl:'window-control',updateCheck:'update-check',
   updateChangelog:'update-changelog',updateDownload:'update-download',updateCancel:'update-cancel',updateInstall:'update-install',

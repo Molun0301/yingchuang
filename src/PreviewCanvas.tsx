@@ -223,9 +223,10 @@ export function PreviewCanvas(props:Props) {
         if(box){ctx.save();ctx.strokeStyle='rgba(92,139,255,.95)';ctx.lineWidth=2;ctx.setLineDash([7,5]);ctx.strokeRect(box.x,box.y,box.w,box.h);ctx.restore();}
       }
       boxes.current=[];
+      const plateUnit = Math.min(width/976,height/596);
+      if (preview.clock?.decorations) widgets.paintDecorations(ctx,glyphs.current,preview.clock.decorations,width,height,plateUnit);
       if(preview.clock&&project.showWidgets){
         const values=widgets.values(moment,samples), drawings: (() => void)[] = [];
-        const plateUnit = Math.min(width/976,height/596);
         for(const row of preview.clock.rows){
           const setting=project.widgets.find(item=>item.key===row.key);if(!setting||row.sourceVisible===false)continue;
           const parts=rowParts(row,values),unit=plateUnit*setting.size/row.size;
