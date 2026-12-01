@@ -38,7 +38,7 @@ function installIpc({ipcMain,getWindow,dialog,shell,store,library,projects,resou
   handle('refresh',scan);
   handle('detail',async id=>{
     const theme=themeById(id);
-    if(theme.preset?.missing)throw new Error(theme.reason);
+    if(theme.preset?.missing||theme.missingFile)throw new Error(theme.reason);
     const {scriptInput,...detail}=await inspect(theme);
     return {theme:publicTheme(theme),properties:theme.properties,detail,project:await projects.forTheme(theme),
       live:{theme:liveTheme(theme),renderer:rendererUrl(),available:fullAvailable(theme),sceneSize:theme.type==='scene'&&detail.sourceSize||[1920,1080]}};
@@ -110,7 +110,7 @@ function installIpc({ipcMain,getWindow,dialog,shell,store,library,projects,resou
   handle('build-preview',id=>builds.preview(id));
   handle('remove-build',id=>builds.remove(id));
   handle('open-theme',async id=>{await shell.openPath(themeById(id).ownFolder);});
-  handle('open-workshop',id=>shell.openExternal('steam://url/CommunityFilePage/'+id));
+  handle('open-workshop',id=>shell.openExternal(id?'steam://url/CommunityFilePage/'+id:'https://steamcommunity.com/app/431960/workshop/'));
   handle('window-control',action=>{
     const window=getWindow();
     if(action==='minimize')window.minimize();

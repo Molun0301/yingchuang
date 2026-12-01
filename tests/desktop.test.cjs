@@ -261,6 +261,7 @@ test('没有 type 字段的旧工程按入口文件判断网页、应用和场�
   try{
     for(const [name,file] of [['app','sheep.exe'],['page','index.html'],['legacy','legacy.json'],['clip','movie.webm']]){
       await fs.mkdir(path.join(base,name));await fs.writeFile(path.join(base,name,'project.json'),JSON.stringify({title:name,file}));
+      await fs.writeFile(path.join(base,name,file),'入口');
     }
     const types=Object.fromEntries((await discover([base])).themes.filter(t=>t.folder.startsWith(base)).map(t=>[t.title,t.type]));
     assert.deepEqual(types,{app:'application',page:'web',legacy:'scene',clip:'video'});
@@ -274,6 +275,39 @@ async function writeWallpaper(folder,project) {
   await fs.mkdir(folder,{recursive:true});
   await fs.writeFile(path.join(folder,'project.json'),JSON.stringify(project));
 }
+
+test('缺少入口时标出文件名，补回入口后原壁纸和预设均可用',async()=>{
+  const dir=await fs.mkdtemp(path.join(__dirname,'missing-entry-'));
+  const store=new Store(path.join(dir,'data'));store.data.settings.roots=[dir];
+  const resources=createResources(dir);
+  const library=createLibrary({store,resources,onScan(){},onChange(){}});
+  try{
+    const workshop=path.join(dir,'steamapps/workshop/content/431960'),scene=path.join(workshop,'44001');
+    await writeWallpaper(scene,{type:'scene',file:'layers.json'});
+    await writeWallpaper(path.join(workshop,'44002'),{dependency:'44001',preset:{}});
+    await writeWallpaper(path.join(workshop,'44003'),{type:'video',file:'片段.mp4'});
+    await library.scan();
+    const {handlers}=installIpc({ipcMain:{handle(){}},store,library,resources,workers:{},previews:{},
+      pipeline:{inspect:()=>assert.fail('缺少入口时不应启动素材读取')}});
+    for(const [id,entries] of [['44001',['scene.pkg','layers.json']],['44002',['scene.pkg','layers.json']],['44003',['片段.mp4']]]){
+      const theme=library.publicTheme(library.themeById(id));
+      assert.equal(theme.available,false);
+      assert.deepEqual(theme.missingFile,{entries,workshopId:id==='44002'?'44001':id});
+      assert.equal(theme.reason,'缺少文件：'+entries.join(' 或 '));
+      await assert.rejects(handlers.get('detail')(id),{message:theme.reason});
+    }
+    for(const file of ['layers.json','scene.pkg']){
+      await fs.writeFile(path.join(scene,file),'场景');
+      await library.scan();
+      for(const id of ['44001','44002']){
+        const theme=library.themeById(id);
+        assert.equal(theme.source,path.join(scene,file));
+        assert.equal(theme.available,true);
+        assert.equal(library.publicTheme(theme).missingFile,undefined);
+      }
+    }
+  }finally{library.close();await fs.rm(dir,{recursive:true,force:true});}
+});
 
 test('预设跨根目录沿用原壁纸素材和作者设置，工坊用户设置只覆盖该预设',async()=>{
   const dir=await fs.mkdtemp(path.join(__dirname,'preset-'));

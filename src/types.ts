@@ -21,7 +21,7 @@ export type Template = { id: string; name: string; builtin?: boolean; createdAt?
 export type Device = { id: string; name: string; series: string; width: number; height: number; safeLeft: number; source: string; camera: { x: number; ys: number[]; r: number }; cornerRadius: number; cameraSource: string };
 /** 壁纸。available 为 false 时当前系统无法转换，reason 直接显示给用户 */
 export type Theme = { id: string; title: string; type: string; preview: string; author: string; workshopId: string; modified: number; propertyCount: number;
-  available: boolean; reason?: string; preset?: { base: string; baseTitle: string; missing: boolean } };
+  available: boolean; reason?: string; missingFile?: { entries: string[]; workshopId: string }; preset?: { base: string; baseTitle: string; missing: boolean } };
 export type Property = { key: string; type: string; label: string; value?: unknown; min?: number; max?: number; step?: number; precision?: number; fraction?: boolean; condition?: string; options?: { label: string; value: unknown }[] };
 export type QueueItem = { id: string; themeId: string; title: string; deviceId: string; status: 'waiting' | 'running' | 'done' | 'error' | 'cancelled'; progress: number; phase: string;
   error?: string; mode?: 'layers' | 'record' | 'video'; size?: number; buildId?: string; createdAt: number; startedAt?: number; finishedAt?: number };

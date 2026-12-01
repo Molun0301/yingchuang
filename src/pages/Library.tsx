@@ -20,6 +20,9 @@ type Props = { state: AppState; favorites: boolean; search: string; appearance: 
 export function LibraryPage({ state, favorites, search, appearance, setAppearance, merge, setState, notify, onEdit, onHover, onAddDirectory, onShowBuilds, onCount }: Props) {
   const [filter, setFilter] = useState('all'), [sort, setSort] = useState('recent'), [selected, setSelected] = useState(new Set<string>()), [selecting, setSelecting] = useState(false);
   const [refreshing, setRefreshing] = useState(false), [starting, setStarting] = useState(false);
+  const [missingTheme, setMissingTheme] = useState<Theme | null>(null);
+  const missingDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { if (missingTheme) missingDialog.current?.showModal(); }, [missingTheme]);
   const lastSelected = useRef(''), hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const themes = useMemo(() => {
     let items = state.themes.filter(t => (!favorites || state.favorites.includes(t.id)) && (filter === 'all' || t.type === filter) && t.title.toLowerCase().includes(search.toLowerCase()));
@@ -59,12 +62,13 @@ export function LibraryPage({ state, favorites, search, appearance, setAppearanc
   function selectAll() { setSelected(old => { const next = new Set(old); for (const theme of themes) { if (allSelected) next.delete(theme.id); else next.add(theme.id); } return next; }); setSelecting(!allSelected); }
   function open(theme: Theme) {
     if (theme.available) { onEdit(theme); return; }
+    if (theme.missingFile) { setMissingTheme(theme); return; }
     notify(theme.reason || '这张壁纸暂时无法转换', 'info', theme.preset?.missing ? { label: '在 Steam 打开原壁纸', run: () => void window.yingchuang.openWorkshop(theme.preset!.base) } : undefined);
   }
   function hover(id: string) { clearTimeout(hoverTimer.current); hoverTimer.current = setTimeout(() => onHover(id), 260); }
   useEffect(() => {
     function key(event: KeyboardEvent) {
-      if (document.querySelector('.modal-backdrop')) return;
+      if (missingDialog.current?.open || document.querySelector('.modal-backdrop')) return;
       const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes((event.target as HTMLElement)?.tagName);
       if (typing) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') { event.preventDefault(); setSelected(new Set(themes.map(t => t.id))); setSelecting(true); }
@@ -84,15 +88,16 @@ export function LibraryPage({ state, favorites, search, appearance, setAppearanc
         <label className="sort-select"><Select aria-label="壁纸排序" value={sort} onChange={e => setSort(e.target.value)}><option value="recent">最近添加</option><option value="name">名称排序</option></Select></label>
         <button className="icon-button" title="刷新壁纸库" aria-label="刷新壁纸库" disabled={refreshing} onClick={() => void refresh()}><RefreshCw size={16} className={refreshing ? 'spin' : ''}/></button></ToolGroup></div>
     <div className={`library-scroll ${selected.size ? 'with-dock' : ''}`}>{themes.length ? <div className="wallpaper-grid">{themes.map((theme, index) => { const build = builds.get(theme.id); return <article className={`wallpaper-card ${selected.has(theme.id) ? 'selected' : ''} ${selecting ? 'selection-mode' : ''} ${theme.available ? '' : 'unavailable'}`} key={theme.id} style={{ '--i': index } as React.CSSProperties} data-testid={`theme-${theme.workshopId || theme.id}`} onMouseEnter={() => hover(theme.id)}>
-      <button className="card-picture" aria-label={`编辑 ${theme.title}`} onClick={e => { if (selecting || e.ctrlKey || e.metaKey || e.shiftKey) { select(theme.id, e.shiftKey); setSelecting(true); } else open(theme); }}>
+      <button className="card-picture" aria-label={theme.missingFile ? `查看${theme.title}缺少的文件` : `编辑 ${theme.title}`} onClick={e => { if (selecting || e.ctrlKey || e.metaKey || e.shiftKey) { select(theme.id, e.shiftKey); setSelecting(true); } else open(theme); }}>
         <FadeImage src={theme.preview} alt={theme.title}/><span className="card-shade"/><span className="card-sheen"/>
         <span className="card-tags">{theme.type && <span className="card-type"><TypeIcon type={theme.type}/>{typeNames[theme.type] || theme.type}</span>}{theme.preset && <span className="card-type" title={`原壁纸：${theme.preset.baseTitle || theme.preset.base}`}>预设</span>}
           {build && <span className="card-type exported" title={`${deviceName} · ${shortDate(build.createdAt)} 导出`}><CircleCheck size={11}/>已导出</span>}
-          {!theme.available && <span className="card-type blocked" title={theme.reason}><Ban size={11}/>{theme.preset?.missing ? '缺原壁纸' : '不可用'}</span>}</span>
+          {!theme.available && !theme.missingFile && <span className="card-type blocked" title={theme.reason}><Ban size={11}/>{theme.preset?.missing ? '缺原壁纸' : '不可用'}</span>}</span>
         {theme.available && <span className="card-edit"><SlidersHorizontal size={13}/>编辑</span>}</button>
       <button className="card-select" aria-label={`${selected.has(theme.id) ? '取消选择' : '选择'} ${theme.title}`} aria-pressed={selected.has(theme.id)} onClick={e => { select(theme.id, e.shiftKey); setSelecting(true); }}>{selected.has(theme.id) && <Check size={14} strokeWidth={3}/>}</button>
       <button className={`card-favorite ${state.favorites.includes(theme.id) ? 'saved' : ''}`} aria-label={`${state.favorites.includes(theme.id) ? '取消收藏' : '收藏'} ${theme.title}`} onClick={async () => merge(await window.yingchuang.favorite(theme.id))}><Heart size={16} fill={state.favorites.includes(theme.id) ? 'currentColor' : 'none'}/></button>
       <div className="card-caption"><h3 title={theme.title}>{theme.title}</h3>{theme.author && <span title={theme.author}>{theme.author}</span>}</div>
+      {theme.missingFile && <p className="card-missing-file"><Ban size={12}/>{theme.reason}</p>}
     </article>; })}</div>
       : <div className="empty-state"><EmptyArt icon={search ? <Search size={30} strokeWidth={1.5}/> : favorites ? <Heart size={30} strokeWidth={1.5}/> : <Images size={30} strokeWidth={1.5}/>}/>
         <h2>{search ? '没有找到这张壁纸' : favorites ? '把喜欢的壁纸放在这里' : '添加你的壁纸库'}</h2><p>{search ? '换个名称试试' : favorites ? '点击封面上的爱心即可收藏' : '选择 Steam 或 Wallpaper Engine 目录'}</p>
@@ -100,5 +105,16 @@ export function LibraryPage({ state, favorites, search, appearance, setAppearanc
     {selected.size > 0 && <Glass className="selection-dock"><div className="selection-count"><span><CheckCheck size={17}/></span><b>已选 {selected.size} 张</b><button className="icon-button" aria-label="清空选择" onClick={() => { setSelected(new Set()); setSelecting(false); }}><X size={14}/></button></div>
       <div className="dock-actions"><label className="template-select"><LayoutTemplate size={16}/><Select aria-label="套用排版模板" value="" disabled={!chosen.length} onChange={e => void applyTemplate(e.target.value)}><option value="" disabled>套用排版</option>{state.templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</Select></label>
         <button className="button primary" disabled={starting || !chosen.length} onClick={() => void convert()}>{starting ? <LoaderCircle size={16} className="spin"/> : <ArrowDownToLine size={16}/>}转换 {chosen.length} 张</button></div></Glass>}
+    {missingTheme?.missingFile && <dialog ref={missingDialog} className="updater-overlay" aria-labelledby="missing-file-title" onClose={() => setMissingTheme(null)}>
+      <Glass className="updater-dialog" refraction={false}>
+        <header className="update-header"><div className="update-emblem"><Ban size={23}/></div><div><h2 id="missing-file-title">缺少文件</h2><p>{missingTheme.title}</p></div>
+          <button className="icon-button" aria-label="关闭提示" onClick={() => missingDialog.current?.close()}><X size={18}/></button></header>
+        <div className="update-body update-notes"><p>{missingTheme.missingFile.entries.join(' 或 ')}</p></div>
+        <footer className="update-footer"><div className="update-actions update-actions-end">
+          <button className="button secondary" onClick={() => void window.yingchuang.openWorkshop(missingTheme.preset?.base || missingTheme.missingFile!.workshopId)}>在创意工坊中打开</button>
+          <button className="button primary" onClick={() => { missingDialog.current?.close(); void refresh(); }}>刷新壁纸库</button>
+        </div></footer>
+      </Glass>
+    </dialog>}
   </>;
 }

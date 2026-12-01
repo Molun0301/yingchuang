@@ -715,6 +715,8 @@ kbd { font: 500 10px/1 ui-monospace, "SFMono-Regular", Menlo, monospace; color: 
 .card-type.exported svg { color: #8ff0c4; }
 .card-type.blocked { background: rgba(110, 24, 24, .42); }
 .wallpaper-card.unavailable .fade-image.loaded { filter: grayscale(.85) brightness(.78); }
+.card-missing-file { display: flex; align-items: baseline; gap: 5px; margin: 4px 4px 0; color: var(--danger); font-size: 12px; overflow-wrap: anywhere; }
+.card-missing-file svg { flex-shrink: 0; align-self: flex-start; margin-top: 2px; }
 .library-scroll.with-dock { padding-bottom: 110px; }
 .builds-section { margin-bottom: 26px; }
 .build-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 18px; }

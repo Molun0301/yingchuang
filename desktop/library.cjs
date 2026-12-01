@@ -67,11 +67,15 @@ async function readTheme(folder, workshopId, engineRoots) {
   const inferred=['.html','.htm'].includes(extension)?'web':extension==='.exe'?'application'
     : ['.mp4','.webm','.mkv','.mov','.avi','.m4v','.wmv','.ogv'].includes(extension)?'video':'scene';
   const type=String(project.type||inferred).toLowerCase();
-  let source=path.resolve(real,project.file||'scene.pkg');
-  if(type==='scene'){
-    try{await fs.access(path.join(real,'scene.pkg'));source=path.join(real,'scene.pkg');}catch{}
+  const entry=project.file||'scene.pkg';
+  const entries=type==='scene'&&entry!=='scene.pkg'?['scene.pkg',entry]:[entry];
+  const theme={...common,type,properties:normalizeProperties(project)};
+  for(const file of entries){
+    const source=path.resolve(real,file);
+    const stat=await fs.stat(source,{throwIfNoEntry:false});
+    if(stat?.isFile())return {...theme,source};
   }
-  return {...common,type,source,properties:normalizeProperties(project)};
+  return {...theme,source:path.resolve(real,entry),missingFile:{entries,workshopId:workshopId||String(project.workshopid||'')}};
 }
 
 async function discover(extraRoots = []) {
@@ -88,13 +92,14 @@ async function discover(extraRoots = []) {
       const original=originals.get(theme.preset.base);
       if(!original)return {...theme,type:'',available:false,reason:MISSING_PRESET,properties:[],propertyValues:{}};
       const settings=theme.project.preset||{};
-      theme={...theme,type:original.type,source:original.source,folder:original.folder,project:original.project,
+      theme={...theme,type:original.type,source:original.source,folder:original.folder,project:original.project,missingFile:original.missingFile,
         preview:theme.preview||original.preview,preset:{...theme.preset,baseTitle:original.title,missing:false},
         properties:original.properties.map(property=>Object.hasOwn(settings,property.key)?{...property,value:settings[property.key]}:property)};
     }
     const propertyValues=wallpaperValues(configs,theme.ownFolder,theme.properties,theme.workshopId);
-    const available=theme.type!=='application'||process.platform==='win32';
-    return {...theme,propertyValues,available,...(available?{}:{reason:WINDOWS_ONLY})};
+    const reason=theme.missingFile?'缺少文件：'+theme.missingFile.entries.join(' 或 '):
+      theme.type==='application'&&process.platform!=='win32'?WINDOWS_ONLY:'';
+    return {...theme,propertyValues,available:!reason,...(reason?{reason}:{})};
   });
   themes.sort((a,b)=>b.modified-a.modified||a.title.localeCompare(b.title,'zh-CN'));
   return {themes,roots,engineRoots};
@@ -126,9 +131,9 @@ function createLibrary({store,resources,onScan,onChange}) {
   let current={themes:[],roots:[]},scanned=false,closed=false,timer,scanning=Promise.resolve();
 
   function publicTheme(theme) {
-    const {id,title,type,preview,author,workshopId,modified,available,reason,preset,properties}=theme;
+    const {id,title,type,preview,author,workshopId,modified,available,reason,missingFile,preset,properties}=theme;
     return {id,title,type,preview:fileUrl(preview),author,workshopId,modified,available,
-      ...(reason?{reason}:{}),...(preset?{preset}:{}),propertyCount:properties.filter(item=>!['text','group'].includes(item.type)).length};
+      ...(reason?{reason}:{}),...(missingFile?{missingFile}:{}),...(preset?{preset}:{}),propertyCount:properties.filter(item=>!['text','group'].includes(item.type)).length};
   }
   function liveTheme(theme) {
     const project=theme.project;
