@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, X, Check, Info, AlignLeft, AlignCenter, AlignRight, Clock3, CalendarDays, Moon, Footprints, Route, Flame, Activity, Target, CloudSun, Thermometer, Droplets, Wind, Sunrise, Sunset, BatteryMedium, MessageSquare, PhoneMissed, Type } from 'lucide-react';
-import type { ClockRow, FontOption, Project, ThemeDetail, Widget, WidgetKey } from '../types';
+import type { ClockRow, FontOption, PlateStyle, Project, ThemeDetail, Widget, WidgetKey } from '../types';
 import { ColorWell, ResetButton, Slider, Toggle } from '../controls';
 import { Select } from '../Select';
 import { Segmented } from '../ui';
@@ -79,6 +79,18 @@ export function WidgetsPanel({ project, update, data, fonts, onFonts, rows, sele
   const contrast = .2126*r+.7152*g+.0722*b >= 128 ? '#000000' : '#ffffff';
   const setOutline = (patch: Partial<Widget['art']['outline']>) => widget && change({art: {...widget.art, outline:{...widget.art.outline,...patch}}}, 'outline');
   const setShadow = (patch: Partial<Widget['art']['shadow']>) => widget && change({art: {...widget.art, shadow:{...widget.art.shadow,...patch}}}, 'shadow');
+  const group = project.plateGroups.find(item => item.members.length === selection.length && item.members.every(member => selection.includes(member)));
+  const plate = selection.length > 1 ? group?.plate ?? definitions.artDefaults.art.plate : widget?.art.plate;
+  const setPlate = (patch: Partial<PlateStyle>) => {
+    if (!widget || !plate) return;
+    if (selection.length === 1) { change({art:{...widget.art, plate:{...plate,...patch}}}, 'plate'); return; }
+    const id = group?.id || crypto.randomUUID();
+    update(p => {
+      const existing = p.plateGroups.find(item => item.id === id);
+      if (existing) Object.assign(existing.plate, patch);
+      else p.plateGroups.push({id,members:[...selection],plate:{...plate,...patch}});
+    }, 'plate-group');
+  };
   const sourceNote = spec ? definitions.sources[spec.category as keyof typeof definitions.sources]?.note : undefined;
   return <>
     <div className="inspector-section"><Toggle label="显示组件" checked={project.showWidgets} onChange={v => void toggle(v)}/>
@@ -147,6 +159,15 @@ export function WidgetsPanel({ project, update, data, fonts, onFonts, rows, sele
               <ColorWell label={label+'颜色'} value={style.color || widget.color || data.detail.sourceColors?.time || '#f8fbff'} onChange={color => set({color})}/>
               <ResetButton label={'跟随时间颜色 · '+label} onClick={() => set({color:''})}/></div></div></div>;
         })}</>}
+      {plate && <>
+        <Toggle label={selection.length > 1 ? '组合底板' : '组件底板'} checked={plate.enabled} onChange={enabled => setPlate({enabled})}/>
+        {plate.enabled && <>
+          <div className="color-field"><span>底板颜色</span><ColorWell label="底板颜色" value={plate.color} onChange={color => setPlate({color})}/></div>
+          <Slider label="底板不透明度" min={0} max={100} suffix="%" value={Math.round(plate.opacity*100)} onChange={v => setPlate({opacity:v/100})}/>
+          <Slider label="底板边距" min={0} max={60} value={plate.padding} onChange={padding => setPlate({padding})}/>
+          <Slider label="底板圆角" min={0} max={100} value={plate.radius} onChange={radius => setPlate({radius})}/>
+        </>}
+      </>}
       {sourceNote && <div className="hint widget-source"><Info size={13}/>{sourceNote}</div>}
     </div>}
   </>;

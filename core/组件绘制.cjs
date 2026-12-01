@@ -85,7 +85,27 @@
     }
   }
 
-  const api = { lunar, values, rowParts, widgetText, paintRow };
+  function paintPlates(ctx, specs, rows, unit) {
+    for (const { members, plate } of specs) {
+      if (!plate.enabled) continue;
+      const boxes = rows.filter(box => members.includes(box.key));
+      if (!boxes.length) continue;
+      const padding = plate.padding * unit;
+      const left = Math.min(...boxes.map(box => box.x)) - padding;
+      const top = Math.min(...boxes.map(box => box.y)) - padding;
+      const right = Math.max(...boxes.map(box => box.x + box.w)) + padding;
+      const bottom = Math.max(...boxes.map(box => box.y + box.h)) + padding;
+      ctx.save();
+      ctx.fillStyle = plate.color;
+      ctx.globalAlpha = plate.opacity;
+      ctx.beginPath();
+      ctx.roundRect(left, top, right - left, bottom - top, plate.radius * unit);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  const api = { lunar, values, rowParts, widgetText, paintRow, paintPlates };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.YingchuangWidgets = api;
 })(globalThis);

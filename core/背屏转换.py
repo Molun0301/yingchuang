@@ -592,15 +592,16 @@ def clock_geometry(config, layout, width, height):
     return center, height/2, unit
 
 
-def add_widget(line,row):
+def add_widget(line, row, variables_parent=None):
     """逐片段计算实际宽度，数字位数变化时整行仍按所选方向对齐。"""
     from 背屏时钟 import FIELDS
+    parent = line if variables_parent is None else variables_parent
     widths,parts=[],[]
     for index,seg in enumerate(row["segments"]):
         prefix=f"yc_{row['key']}_{index}"
         def var(suffix,expression):
             name=prefix+"_"+suffix
-            element(line,"Var",name=name,expression=expression)
+            element(parent,"Var",name=name,expression=expression)
             return "#"+name
         if seg["t"]=="s":
             width=number(seg["w"]);parts.append((seg,None,None))
@@ -623,7 +624,7 @@ def add_widget(line,row):
             parts.append((seg,(units,whole,count,negative),None))
         widths.append(width)
     total=f"yc_{row['key']}_W"
-    element(line,"Var",name=total,expression="+".join(widths))
+    element(parent,"Var",name=total,expression="+".join(widths))
     edge="0" if row.get("align")=="left" else f"-#{total}" if row.get("align")=="right" else f"-#{total}/2"
     margin=2*row.get("pad",0)
     align={"h":f"{row['h']+margin}*#clock_unit","align":"center","alignV":"center","antiAlias":"true"}
@@ -654,10 +655,32 @@ def add_widget(line,row):
         edge+=f"+{width}"
 
 
+def add_plates(root, specs, rows):
+    def extreme(op, values):
+        result = values[0]
+        for value in values[1:]:
+            result = f"{op}({result},{value})"
+        return result
+
+    for spec in specs:
+        plate = spec["plate"]
+        boxes = [rows[key] for key in spec["members"] if key in rows]
+        if not plate["enabled"] or not boxes: continue
+        left, top, right, bottom = [extreme(op, [box[i] for box in boxes])
+                                    for i, op in enumerate(("min", "min", "max", "max"))]
+        pad = f"{number(plate['padding'])}*#clock_unit"
+        w, h = f"({right})-({left})+2*{pad}", f"({bottom})-({top})+2*{pad}"
+        radius = f"min({number(plate['radius'])}*#clock_unit,min(({w})/2,({h})/2))"
+        element(root, "Rectangle", x=f"({left})-{pad}", y=f"({top})-{pad}", w=w, h=h,
+                fillColor=plate["color"], alpha=round(plate["opacity"]*255), cornerRadiusExp=f"{radius},{radius}")
+
+
 def add_clock(root, layout, config):
     from 背屏时钟 import digit_expression
     if config.get("时钟排版"):
         element(root, "Var", name="clock_unit", expression="min(#view_width/976,#view_height/596)")
+        plates = [spec for spec in layout.get("plates", []) if spec["plate"]["enabled"]]
+        lines, boxes = [], {}
         for row in layout["rows"]:
             if row.get("visible") is False: continue
             key = row["key"]
@@ -665,9 +688,17 @@ def add_clock(root, layout, config):
             if "segments" not in row:
                 if row.get("align") == "left": x += f"+{number(row['w']/2)}*#clock_unit"
                 elif row.get("align") == "right": x += f"-{number(row['w']/2)}*#clock_unit"
-            line = element(root, "Group", name=f"clock_{key}", x=x, y=f"#view_height*{number(row['ny'])}")
+            y = f"#view_height*{number(row['ny'])}"
+            line = ET.Element("Group", name=f"clock_{key}", x=x, y=y)
+            lines.append(line)
+            width = f"#yc_{key}_W" if "segments" in row else number(row["w"])
+            anchor = f"#view_width*{number(row['nx'])}"
+            shift = {"left": "0", "right": "1", "center": "0.5"}[row.get("align", "center")]
+            left = f"{anchor}-({width})*{shift}*#clock_unit"
+            half = f"{number(row['h']/2)}*#clock_unit"
+            boxes[key] = (left, f"{y}-{half}", f"{left}+({width})*#clock_unit", f"{y}+{half}")
             if "segments" in row:
-                add_widget(line,row)
+                add_widget(line, row, root if plates else None)
                 continue
             margin = 2*row.get("pad",0)
             align = {"h": f"{row['h']+margin}*#clock_unit", "align": "center", "alignV": "center", "antiAlias": "true"}
@@ -684,6 +715,8 @@ def add_clock(root, layout, config):
                 size = {**align, "h":f"{number(part.get('h', row['h'])+pad)}*#clock_unit"}
                 element(line,"Image",x=f"{number(part['x'])}*#clock_unit",y=f"{number(part.get('y',0))}*#clock_unit",
                         w=f"{number(part['w']+pad)}*#clock_unit",**attrs,**size)
+        add_plates(root, plates, boxes)
+        root.extend(lines)
         return
     margin, half_width = layout["margin"], layout["half_width"]
     left = f"#view_width*{number(config['避让左侧比例'])}"

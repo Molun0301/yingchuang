@@ -623,7 +623,12 @@ def build_clock(stage, config, selected):
         custom = layout.get(row["key"])
         if custom:
             row.update({"nx":custom["x"],"ny":custom["y"],"visible":custom.get("visible",True),"sourceVisible":custom.get("sourceVisible",True),"align":custom.get("align","center")})
-    return {"rows": rows, "sizes": [next((r["size"] for r in rows if r["key"] == k), defaults[k]) for k in CORE_KEYS],
+    plates = [*config.get("组件底板组", [])]
+    for row in rows:
+        plate = layout.get(row["key"], {}).get("art", {}).get("plate")
+        if plate and plate["enabled"]:
+            plates.append({"members": [row["key"]], "plate": plate})
+    return {"rows": rows, "plates": plates, "sizes": [next((r["size"] for r in rows if r["key"] == k), defaults[k]) for k in CORE_KEYS],
             "week_names": list(words), "height": bottom-top,
             "half_width": max(176, max((row["w"] for row in core), default=0)/2), "margin": 12,
             "assets": list(dict.fromkeys(assets)), "fonts": audit, "warnings": warnings}
@@ -692,6 +697,7 @@ def draw_clock(canvas, stage, clock, center_x, center_y, unit, samples=None):
             bitmap = image.convert("RGBA").resize((max(1,round(w*unit)),max(1,round(h*unit))), Image.Resampling.LANCZOS)
         canvas.alpha_composite(bitmap, (round(x-bitmap.width/2),round(y-bitmap.height/2)))
 
+    positioned = []
     for row in clock["rows"]:
         if row.get("visible") is False: continue
         width, parts = row_parts(row, values)
@@ -699,6 +705,22 @@ def draw_clock(canvas, stage, clock, center_x, center_y, unit, samples=None):
         y = row["ny"]*canvas.height if "ny" in row else center_y + row["y"]*unit
         if row.get("align") == "left": cx += width*unit/2
         elif row.get("align") == "right": cx -= width*unit/2
+        positioned.append((row, parts, cx, y, width))
+    for spec in clock.get("plates", []):
+        plate = spec["plate"]
+        bounds = [(x-w*unit/2, y-row["h"]*unit/2, x+w*unit/2, y+row["h"]*unit/2)
+                  for row, _, x, y, w in positioned if row["key"] in spec["members"]]
+        if not plate["enabled"] or not bounds: continue
+        pad = plate["padding"]*unit
+        x0 = round(min(box[0] for box in bounds)-pad)
+        y0 = round(min(box[1] for box in bounds)-pad)
+        x1 = round(max(box[2] for box in bounds)+pad)
+        y1 = round(max(box[3] for box in bounds)+pad)
+        image = Image.new("RGBA", (x1-x0+1, y1-y0+1))
+        ImageDraw.Draw(image).rounded_rectangle((0, 0, x1-x0, y1-y0), radius=plate["radius"]*unit,
+                                               fill=(*ImageColor.getrgb(plate["color"]), round(255*plate["opacity"])))
+        canvas.alpha_composite(image, (x0, y0))
+    for row, parts, cx, y, _ in positioned:
         for i, (file, x, w) in enumerate(parts):
             part = row["pieces"][i] if "pieces" in row else {}
             margin = 2 * part.get("pad", row.get("pad", 0))

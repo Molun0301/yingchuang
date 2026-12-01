@@ -178,6 +178,7 @@ function drawClock(date) {
   const y = canvas.height/2;
   const samples = config['组件示例'] || {};
   const values = YingchuangWidgets.values(date, samples, samples.lm !== undefined && samples.ld !== undefined ? { lm: samples.lm, ld: samples.ld } : undefined);
+  const positioned = [];
   for (const row of clock.rows) {
     if (row.visible === false) continue;
     const parts = YingchuangWidgets.rowParts(row, values);
@@ -185,8 +186,11 @@ function drawClock(date) {
     const rowY = row.ny === undefined ? y + row.y*unit : row.ny*canvas.height;
     if (row.align === 'left') rowX += parts.w*unit/2;
     if (row.align === 'right') rowX -= parts.w*unit/2;
-    YingchuangWidgets.paintRow(ctx, images, row, parts, rowX, rowY, unit);
+    const w = parts.w*unit, h = row.h*unit;
+    positioned.push({ row, parts, rowX, rowY, key:row.key, x:rowX-w/2, y:rowY-h/2, w, h });
   }
+  YingchuangWidgets.paintPlates(ctx, clock.plates || [], positioned, unit);
+  for (const {row,parts,rowX,rowY} of positioned) YingchuangWidgets.paintRow(ctx, images, row, parts, rowX, rowY, unit);
 }
 
 // 随时段变化的图层：按当天分钟在关键点之间线性插值，与背屏上的透明度表达式一致。
