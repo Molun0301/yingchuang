@@ -205,12 +205,14 @@ def face_info(font, index):
 
 def font_option(value, source):
     """枚举文件中的实际字面，包括集合里的独立字重。"""
-    with TTFont(source, fontNumber=0, lazy=True) as first:
+    def open_face(index):
+        return TTFont(BytesIO(source) if isinstance(source, bytes) else source, fontNumber=index, lazy=True)
+
+    with open_face(0) as first:
         count = getattr(first.reader, "numFonts", 1)
         faces = [face_info(first, 0)]
     for index in range(1, count):
-        if hasattr(source, "seek"): source.seek(0)
-        with TTFont(source, fontNumber=index, lazy=True) as font:
+        with open_face(index) as font:
             faces.append(face_info(font, index))
     return {"value": value, "label": faces[0]["label"], "faces": faces}
 
@@ -569,8 +571,8 @@ def build_clock(stage, config, selected, on_font=None):
             source = {name: value for name, value in source.items() if name != "提醒"}
             source["集合序号"] = time_index
         art = custom.get("art", {})
-        if art.get("face"):
-            source = {**source, "集合序号": art["face"]}
+        if source.get("选取规则") == "用户明确指定":
+            source = {**source, "集合序号": art.get("face", 0)}
         label = spec["name"]
         font, family, used, notice = resolve_font(data, needed, size, label, source)
         color = ink_color(config, source, key) if key in CORE_KEYS or config.get("时钟颜色", {}).get(key) else time_color or ink_color(config, source, key)

@@ -72,7 +72,8 @@ export function WidgetsPanel({ palette, canSample, sampling, onPickColor, onExtr
   const time = project.widgets.find(item => item.key === 'time');
   const fontPath = widget?.font || (!core && time?.font) || ('theme:' + (data.detail.sourceFonts?.[core ? key : 'time'] || ''));
   const chosen = options.find(option => option.value === fontPath);
-  const face = chosen?.faces?.[widget?.art.face || 0] || rows.find(row => row.key === key)?.fontFace;
+  const renderedFace = rows.find(row => row.key === key)?.fontFace;
+  const face = widget?.font ? chosen?.faces?.[widget.art.face] || renderedFace : renderedFace || chosen?.faces?.[0];
   const weights = new Map<number, { file: string; index: number }>();
   for (const option of options) for (const candidate of option.faces || []) {
     if (face && JSON.stringify(candidate.group) === JSON.stringify(face.group) && !candidate.range &&

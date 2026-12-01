@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from fontTools import subset
-from fontTools.ttLib import TTFont
+from fontTools.ttLib import TTCollection, TTFont
 from PIL import Image, ImageFont
 import pytest
 
@@ -35,6 +35,35 @@ def project_for(*visible):
 
 def widget_for(widgets,key):
     return next(item for item in widgets if item['key']==key)
+
+
+def test_embedded_font_collection_lists_and_renders_each_face(tmp_path):
+    font_path = tmp_path / 'collection.ttc'
+    collection = TTCollection()
+    with TTFont(BytesIO(font_data())) as regular, TTFont(BytesIO(font_data())) as bold:
+        bold['OS/2'].usWeightClass = 700
+        collection.fonts = [regular, bold]
+        collection.save(font_path)
+    source = tmp_path / 'scene.json'
+    source.write_text(json.dumps({
+        'general': {'orthogonalprojection': {'width': 200, 'height': 100}},
+        'objects': [{'id': 1, 'name': 'time', 'text': '18:24', 'font': font_path.name}],
+    }), encoding='utf-8')
+    theme = {'type': 'scene', 'source': str(source)}
+    option = next(font for font in bridge.inspect_theme({'theme': theme})['fonts']
+                  if font['value'] == 'theme:collection.ttc')
+    assert [(face['index'], face['weight']) for face in option['faces']] == [(0, 400), (1, 700)]
+
+    project = project_for()
+    time = widget_for(project['widgets'], 'time')
+    device = {'name': '测试', 'width': 976, 'height': 596}
+    (tmp_path / 'assets').mkdir()
+    for index, weight in [(1, 700), (0, 400)]:
+        time.update(font=option['value'], art={'face': index})
+        config = bridge.config_for(project, device)
+        clock = clockwork.build_clock(tmp_path, config, bridge.selected_clock_fonts(theme, project))
+        assert clock['fonts']['时间']['集合序号'] == index
+        assert clock['fonts']['时间']['实际字重'] == weight
 
 
 def test_v2_project_config_and_clock_apply_widget_settings(tmp_path):

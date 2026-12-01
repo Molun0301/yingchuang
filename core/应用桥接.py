@@ -359,7 +359,7 @@ def inspect_theme(request):
     fonts = []
     for name in sorted(font_paths):
         try:
-            if pkg.has(name): fonts.append(clockwork.font_option("theme:" + name, BytesIO(pkg.read(name))))
+            if pkg.has(name): fonts.append(clockwork.font_option("theme:" + name, pkg.read(name)))
         except (ValueError, OSError, clockwork.TTLibError, KeyError): pass
     selected = clockwork.select_fonts(pkg, scene["objects"], worlds, props)
     has_clock = any(role_fonts.values())
