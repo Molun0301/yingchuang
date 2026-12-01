@@ -482,7 +482,7 @@ def config_for(project, device):
     c.update({"预览宽度": device["width"], "预览高度": device["height"], "画面缩放": framing["scale"],
               "横向取景": framing["x"], "纵向取景": framing["y"], "避让左侧比例": device.get("safeLeft",.3),
               "水平翻转": framing.get("flip",False), "镜头": deepcopy(device.get("camera")), "屏幕圆角": device.get("cornerRadius",0),
-              "显示秒": time.get("seconds",False), "星期语言": "中文" if rows["week"]["language"]=="zh" else "英文",
+              "显示秒": rows["time"]["visible"] and time.get("seconds",False), "星期语言": "中文" if rows["week"]["language"]=="zh" else "英文",
               "时制": time.get("hourFormat","auto"), "机型": device["name"],
               "感应幅度": motion.get("amount",.02), "感应灵敏度": motion.get("sensitivity",4),
               "平滑系数": motion.get("smoothing",.16), "纵向感应比例": motion.get("vertical",.3),

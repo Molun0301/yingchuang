@@ -2,7 +2,7 @@
 import math
 
 import numpy as np
-from PIL import Image, ImageColor, ImageDraw
+from PIL import Image, ImageColor, ImageDraw, ImageOps
 
 
 def decoration_assets(stage, specs, config):
@@ -18,8 +18,7 @@ def decoration_assets(stage, specs, config):
         bitmap = Image.new("RGBA", (w, h))
         if kind == "png":
             with Image.open(spec["file"]) as source:
-                picture = source.convert("RGBA")
-                picture.thumbnail((w, h), Image.Resampling.LANCZOS)
+                picture = ImageOps.contain(source.convert("RGBA"), (w, h), Image.Resampling.LANCZOS)
             bitmap.alpha_composite(picture, ((w-picture.width)//2, (h-picture.height)//2))
         elif kind == "gradient":
             yy, xx = np.ogrid[0:h,0:w]

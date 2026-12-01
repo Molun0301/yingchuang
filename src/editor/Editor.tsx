@@ -181,7 +181,7 @@ export function Editor({ theme, state, onClose, onState, onToast }: Props) {
       </div><aside className="inspector">
         <Segmented className="inspector-tabs" glass={false} label="编辑分类" value={tab} onChange={setTab} options={tabs}/>
         {!project || !data ? <div className="inspector-loading">{loadError ? <TriangleAlert size={20}/> : <LoaderCircle className="spin" size={20}/>}</div> : <div className="inspector-scroll" key={tab}>
-          {tab === 'framing' && <FramingPanel onError={error=>onToast(cleanError(error.message),"error")} compare={setRawGrade} project={project} update={update} templates={state.templates} onPreviewTemplate={setTemplatePreview}
+          {tab === 'framing' && <FramingPanel layered={theme.type==='scene' && mode==='native'} onError={error=>onToast(cleanError(error.message),"error")} compare={setRawGrade} project={project} update={update} templates={state.templates} onPreviewTemplate={setTemplatePreview}
             onApplyTemplate={template => { update(p => { Object.assign(p, model.applyTemplate(p, template)); }); onToast(`已套用“${template.name}”`, 'info'); }}
             onSaveTemplate={async name => { onState(await window.yingchuang.saveTemplate(name, project)); onToast('排版模板已保存'); }}/>}
           {tab === 'widgets' && <WidgetsPanel palette={palette} sampling={sampling} canSample={Boolean(preview.preview && !preview.busy)}

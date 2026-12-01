@@ -472,3 +472,27 @@ def test_graphic_widgets_keep_dynamic_inputs_and_manifest_assets(tmp_path):
     assert evaluate(hand.get('rotation'),{'hour24':15,'minute':30})==105
     battery = tree.find("Group[@name='clock_battery']/Image")
     assert evaluate(battery.get('srcid'),{'battery_level':24})==24
+
+
+def test_png_decoration_survives_hidden_widgets_and_scales_with_its_box(tmp_path):
+    picture = tmp_path/'transparent.png'
+    Image.new('RGBA',(12,6),'#FF331199').save(picture)
+    project = project_for()
+    project['showWidgets'] = False
+    project['decorations'] = [{
+        'id':'stamp','kind':'png','file':str(picture),'x':.5,'y':.5,'width':84,'height':84,'opacity':.65,
+        'angle':0,'thickness':1,'color':'#000000','endColor':'#000000'}]
+    (tmp_path/'scratch').mkdir()
+    request = {'project':project,'theme':{'type':'image'},'cacheRoot':str(tmp_path/'cache'),'scratchRoot':str(tmp_path/'scratch')}
+    config = bridge.config_for(project,{'width':976,'height':596,'name':'测试机型'})
+    stage, clock = bridge.prepare_clock(request,config)
+    assert not clock['rows']
+    with Image.open(stage/clock['decorations'][0]['asset']) as image:
+        assert image.size == (84,84)
+        left,top,right,bottom = image.getchannel('A').point(lambda x:255 if x>100 else 0).getbbox()
+        assert right-left == 84 and bottom-top == 42
+    layer = {'asset':'assets/base.png','x':488,'y':298,'w':976,'h':596,'motion':1,'rotation':0,'id':1}
+    tree = ET.fromstring(converter.make_manifest(976,596,[layer],config,clock))
+    stamp = tree.find("Image[@src='assets/decoration_0.png']")
+    assert stamp.get('alpha') == '166'
+    assert tree.get('useVariableUpdater') == 'DateTime.Minute'

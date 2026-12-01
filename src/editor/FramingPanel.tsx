@@ -9,9 +9,9 @@ import { Select } from '../Select';
 import { TemplateThumbnail } from '../TemplateThumbnail';
 
 type Props = { project: Project; update: (change: (project: Project) => void, key?: string) => void; templates: Template[];
-  onError: (error:Error)=>void; compare: (raw:boolean) => void; onPreviewTemplate: (template: Template | null) => void; onApplyTemplate: (template: Template) => void; onSaveTemplate: (name: string) => Promise<void> };
+  layered: boolean; onError: (error:Error)=>void; compare: (raw:boolean) => void; onPreviewTemplate: (template: Template | null) => void; onApplyTemplate: (template: Template) => void; onSaveTemplate: (name: string) => Promise<void> };
 
-export function FramingPanel({ project, update, templates, compare, onError, onPreviewTemplate, onApplyTemplate, onSaveTemplate }: Props) {
+export function FramingPanel({ project, update, templates, compare, onError, layered, onPreviewTemplate, onApplyTemplate, onSaveTemplate }: Props) {
   const [naming, setNaming] = useState(false), [name, setName] = useState('');
   return <>
     <div className="inspector-section"><div className="section-title">取景<ResetButton label="重置取景" onClick={() => update(p => { p.framing.scale = 1.06; p.framing.x = .5; p.framing.y = .5; })}/></div>
@@ -21,7 +21,7 @@ export function FramingPanel({ project, update, templates, compare, onError, onP
       <Toggle label="水平翻转" checked={project.framing.flip} onChange={v => update(p => { p.framing.flip = v; })}/>
     </div>
     <DecorationPanel project={project} update={update} onError={onError}/>
-    <GradeControls grade={project.grade} onChange={(patch,key) => update(p => { Object.assign(p.grade, patch); },key)} compare={compare}/>
+    <GradeControls layered={layered} grade={project.grade} onChange={(patch,key) => update(p => { Object.assign(p.grade, patch); },key)} compare={compare}/>
     <details className="inspector-section advanced" open><summary><ChevronRight size={14}/>感应与动效</summary>
       <Slider label="感应幅度" value={project.motion.amount * 100} min={0} max={10} step={.1} digits={1} suffix="%" onChange={v => update(p => { p.motion.amount = v / 100; }, 'amount')}/>
       <Slider label="平滑程度" value={(1 - project.motion.smoothing) * 100} min={0} max={98} suffix="%" onChange={v => update(p => { p.motion.smoothing = 1 - v / 100; }, 'smoothing')}/>

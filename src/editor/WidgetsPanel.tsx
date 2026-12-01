@@ -130,6 +130,9 @@ export function WidgetsPanel({ palette, canSample, sampling, onPickColor, onExtr
             for (const item of p.widgets.filter(entry=>selection.includes(entry.key))) {
               item.font=style.font; item.color=style.color;
               item.art={...structuredClone(style.art),spacing:item.art.spacing, ...(group?{plate:item.art.plate}:{})};
+              if (item.clockDesign) for (const part of ['hour','minute','second'] as const) {
+                item.clockDesign[part].color=style.clockColors?.[part] ?? '';
+              }
             }
             if (group) p.plateGroups.find(item=>item.id===group.id)!.plate={...style.art.plate};
           })}>{style.name}</button><button className="icon-button" aria-label={'移除样式 '+style.name} onClick={()=>void onDeleteStyle(style.id)}><X size={14}/></button>

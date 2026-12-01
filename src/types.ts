@@ -17,7 +17,8 @@ export type ColorGrade = { brightness: number; contrast: number; saturation: num
   preset: 'none' | 'mono' | 'film' | 'cool'; strength: number };
 export type Decoration = { id: string; kind: 'line' | 'circle' | 'border' | 'gradient' | 'png'; x: number; y: number;
   width: number; height: number; color: string; endColor: string; opacity: number; thickness: number; angle: number; file?: string };
-export type SavedStyle = { id: string; name: string; font: string; color: string; art: WidgetArt };
+export type SavedStyle = { id: string; name: string; font: string; color: string; art: WidgetArt;
+  clockColors?: Record<'hour'|'minute'|'second',string> };
 /** 一个组件的全部设置（作品 v3）。font、color 为空：时间、日期、星期沿用壁纸原有的，其余组件跟随时间组件 */
 export type Widget = { key: WidgetKey; x: number; y: number; size: number; align: Align; font: string; color: string;
   art: WidgetArt; graphic: GraphicStyle; clockDesign?: ClockDesign; language: 'zh' | 'en'; label: boolean; text?: string; hourFormat?: 'auto' | '24' | '12'; seconds?: boolean };

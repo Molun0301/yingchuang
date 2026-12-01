@@ -57,7 +57,10 @@ class Projects {
     const widget = model.normalize(project).widgets.find(item=>item.key===key);
     const {face,color} = await resolveFont(font);
     const art = { ...widget.art, face:face.index, weight:face.range ? face.weight : null, plate };
-    return this.store.update(data=>data.styles.push({id,name:String(name).trim().slice(0,40)||'我的样式',font,color,art}));
+    const clockColors = widget.clockDesign && Object.fromEntries(
+      ['hour','minute','second'].map(part=>[part,widget.clockDesign[part].color]));
+    return this.store.update(data=>data.styles.push({id,name:String(name).trim().slice(0,40)||'我的样式',font,color,art,
+      ...(clockColors ? {clockColors} : {})}));
   }
 
   deleteStyle(id) {

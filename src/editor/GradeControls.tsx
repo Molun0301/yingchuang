@@ -16,7 +16,7 @@ export function gradeMatrix(grade: ColorGrade) {
     0, (1-gain)*.5 + light*.35 + (1-index)*warmth*.18]).concat(0,0,0,1,0);
 }
 
-export function GradeControls({grade, onChange, compare}: {grade: ColorGrade; onChange: (patch: Partial<ColorGrade>, key?: string) => void; compare: (raw: boolean) => void}) {
+export function GradeControls({grade, onChange, compare, layered}: {grade: ColorGrade; onChange: (patch: Partial<ColorGrade>, key?: string) => void; compare: (raw: boolean) => void; layered:boolean}) {
   return <div className="inspector-section">
     <div className="section-title">调色<ResetButton label="重置调色" onClick={() => onChange({ ...artDefaults.grade, preset:'none' })}/></div>
     <label className="stack-field"><span>预设</span><Select aria-label="调色预设" value={grade.preset} onChange={e => onChange({preset:e.target.value as ColorGrade['preset']})}>
@@ -28,5 +28,6 @@ export function GradeControls({grade, onChange, compare}: {grade: ColorGrade; on
       onLostPointerCapture={() => compare(false)} onPointerUp={() => compare(false)} onBlur={() => compare(false)}
       onKeyDown={event => { if (event.key===' ' || event.key==='Enter') compare(true); }}
       onKeyUp={event => { if (event.key===' ' || event.key==='Enter') compare(false); }}>按住看原图</button>
+    {layered && gradeMatrix(grade) && <div className="hint">调色较强时，半透明图层叠加处的导出颜色可能略有差异。</div>}
   </div>;
 }
