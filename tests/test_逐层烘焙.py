@@ -1,6 +1,6 @@
 """独立场景验证逐层规划、透明帧替换与背屏动画预算。"""
 from copy import deepcopy
-from io import StringIO
+from io import BytesIO, StringIO
 import gzip
 import json
 import math
@@ -54,6 +54,27 @@ def edit_scene(request):
 
 def save_scene(request,scene):
     write_json(Path(request['theme']['source']),scene)
+
+
+def test_reexport_loose_scene_uses_replaced_texture(scene_request):
+    scene = edit_scene(scene_request)
+    scene['objects'] = scene['objects'][:1]
+    save_scene(scene_request, scene)
+    texture = Path(scene_request['theme']['source']).parent/'materials/picture.png'
+    request = {**scene_request, 'operation': 'export'}
+
+    def export_pixel(name):
+        result = bridge.export({**request, 'buildDirectory': str(Path(request['buildDirectory']).with_name(name))})
+        with zipfile.ZipFile(result['path']) as package:
+            asset = next(member for member in package.namelist() if member.startswith('assets/'))
+            with Image.open(BytesIO(package.read(asset))) as image:
+                return image.convert('RGB').getpixel((image.width//2, image.height//2))
+
+    Image.new('RGBA', (64,48), 'red').save(texture)
+    before = export_pixel('初次')
+    Image.new('RGBA', (64,48), 'blue').save(texture)
+    after = export_pixel('替换贴图后')
+    assert before[0] > before[2] and after[2] > after[0], (before, after)
 
 
 def test_inspect_returns_normalized_world_aligned_boxes(scene_request):

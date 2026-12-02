@@ -53,8 +53,10 @@ test('磁盘写满时逐层烘焙立即结束并关闭窗口', { skip: process.p
 test('取消同尺寸机型的并行烘焙后，另一项完成并发布可复用的帧缓存', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'yingchuang-bake-cancel-'));
   const source = path.join(root, 'scene.json'), cache = path.join(root, 'cache');
+  const texture = path.join(root, 'texture.png');
   const scene = { objects: [{ id: 1, image: 'models/layer.json', origin: '160 90 0' }] };
   await fs.writeFile(source, JSON.stringify(scene));
+  await fs.writeFile(texture, '原贴图');
   const theme = { id: '场景', title: '场景', type: 'scene', source, available: true };
   const selected = ['xiaomi-17-pro-max', 'xiaomi-18-pro-max'].map(id => devices.find(device => device.id === id));
   const exported = [];
@@ -109,4 +111,18 @@ test('取消同尺寸机型的并行烘焙后，另一项完成并发布可复�
   assert.equal(exported.length, 2);
   assert.equal(exported[0], exported[1]);
   assert.deepEqual(await fs.readdir(cache), ['bakes']);
+
+  // 保留同一个 scene.json，修改贴图后要重新烘焙。
+  await fs.writeFile(texture, '换了一张贴图');
+  const refreshed = once(launches, 'window');
+  queue.add([inputs[0]]);
+  const [freshWindow] = await refreshed;
+  const freshEvent = { sender: freshWindow.webContents };
+  await handlers.get('recorder-layer')(freshEvent, meta);
+  await handlers.get('recorder-frame')(freshEvent, frame);
+  await handlers.get('recorder-frame')(freshEvent, frame);
+  await handlers.get('recorder-done')(freshEvent);
+  await queue.whenIdle();
+  assert.equal(queue.snapshot()[3].status, 'done');
+  assert.notEqual(exported[2], exported[0]);
 });

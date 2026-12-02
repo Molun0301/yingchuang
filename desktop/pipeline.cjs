@@ -138,6 +138,16 @@ function createPipeline({ userData, workers, resources, liveTheme, recorder, des
   // version 随烘焙算法变化递增，使旧缓存失效。
   // 十二秒观察为最长十一秒的候选留出至少一秒复核；完整帧缓存仍只有四秒加淡化。
   const BAKE={fps:15,seconds:4,maxSeconds:12,fade:.5,warmup:1,version:12};
+  async function looseAssetVersions(folder) {
+    const generated=['cache','jobs','builds'].map(name=>path.join(userData,name));
+    const entries=await fs.readdir(folder,{recursive:true,withFileTypes:true});
+    const files=entries.filter(entry=>!entry.isDirectory()).map(entry=>path.join(entry.parentPath,entry.name))
+      .filter(file=>!generated.some(directory=>file.startsWith(directory+path.sep))).sort();
+    return Promise.all(files.map(async file=>{
+      const stat=await fs.lstat(file);
+      return [path.relative(folder,file),stat.size,stat.mtimeMs];
+    }));
+  }
   /**
    * 逐层烘焙。不随时段变化的图层按当前时刻渲染；随时段变化的图层在各状态的代表时刻分别渲染。
    * 返回 {baked, byScene}：byScene[场景下标][对象编号] 为该时段变体的烘焙记录。
@@ -203,7 +213,10 @@ function createPipeline({ userData, workers, resources, liveTheme, recorder, des
     // 某一时刻有位置相关效果时，整层都隐藏，避免其余时段残留半套调色。
     for(const [id,keys]of Object.entries(adjust.layers))adjust.layers[id]=keys.filter(key=>!adjust.hidden.includes(Number(key.split('@')[0])));
     for(const key of Object.keys(adjust.luts))if(adjust.hidden.includes(Number(key.split('@')[0])))delete adjust.luts[key];
-    const prepared=await Promise.all(groups.filter(group=>group.targets.length).map(group=>cachedGroup(theme,project,device,group)));
+    const renderGroups=groups.filter(group=>group.targets.length);
+    const assetVersions=renderGroups.length&&path.extname(theme.source).toLowerCase()!=='.pkg'?
+      await looseAssetVersions(path.dirname(theme.source)):undefined;
+    const prepared=await Promise.all(renderGroups.map(group=>cachedGroup(theme,project,device,group,assetVersions)));
     // 本次用到的烘焙目录在转换进程读完前不能被其他并行导出的清理删掉。
     const held=prepared.flatMap(entry=>Object.values(entry.dirs));holdBakes(held);
     try{
@@ -262,7 +275,7 @@ function createPipeline({ userData, workers, resources, liveTheme, recorder, des
    * 按图层缓存的逐层烘焙：每层的缓存键是它求值后的内容（含上级图层、被引用的图层、图层编辑与取景尺寸），
    * 修改某项设置后只有内容变化的图层需要重新渲染。返回命中的结果与缺少图层的渲染任务。
    */
-  async function cachedGroup(theme,project,device,group) {
+  async function cachedGroup(theme,project,device,group,assetVersions) {
     const detail=await inspect(theme),[sceneWidth,sceneHeight]=detail.sourceSize;
     const framing=frameScene(sceneWidth,sceneHeight,device.width,device.height,project.framing,project.motion.amount,project.motion.vertical);
     const full={width:Math.ceil(sceneWidth*framing.scale),height:Math.ceil(sceneHeight*framing.scale)};
@@ -281,7 +294,7 @@ function createPipeline({ userData, workers, resources, liveTheme, recorder, des
       const together=[id,...(group.members[id]||[])];
       const content=objects.size?sources(together).map(chain):project.properties;
       const minute=together.some(member=>chain(member).some(object=>daytime.has(object.id))||scriptReadsTime(original.get(member)))?group.minute:undefined;
-      dirs[id]=path.join(bakes,createHash('sha256').update(JSON.stringify([theme.id,stat.mtimeMs,stat.size,full,BAKE,minute,content,together.map(member=>patch.layers[member]),patch.fonts])).digest('hex').slice(0,24));
+      dirs[id]=path.join(bakes,createHash('sha256').update(JSON.stringify([theme.id,stat.mtimeMs,stat.size,full,BAKE,minute,content,together.map(member=>patch.layers[member]),patch.fonts,...(assetVersions?[assetVersions]:[])])).digest('hex').slice(0,24));
       try{result[id]=JSON.parse(await fs.readFile(path.join(dirs[id],'baked.json'),'utf8'));await fs.utimes(dirs[id],new Date(),new Date());}
       catch{missing.push(id);}
     }

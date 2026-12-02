@@ -501,7 +501,7 @@ def baked_version(record):
     return [record["dir"],record["count"],record["width"],record["height"],record["fps"],record["bbox"],item.st_size,item.st_mtime_ns]
 
 
-def graphic_key(theme, project, baked=None, time_variants=None, adjust=None):
+def graphic_key(theme, project, baked=None, time_variants=None, adjust=None, *, generated=()):
     source = Path(theme["source"])
     stat = source.stat()
     file_versions={}
@@ -524,6 +524,17 @@ def graphic_key(theme, project, baked=None, time_variants=None, adjust=None):
                    "timeVariants":variants,
                    "properties": project.get("properties",{}), "layers": project.get("layers",{}),
                    "clock": project["showWidgets"], "engineRoots": theme.get("engineRoots",[]),"script":theme.get("scriptSignature")}
+    if theme["type"] == "scene" and source.suffix.lower() != ".pkg":
+        root = source.parent.resolve()
+        versions = {}
+        for folder, directories, names in os.walk(root):
+            directory = Path(folder)
+            directories[:] = [name for name in directories if directory/name not in generated]
+            for name in names:
+                asset = directory/name
+                item = asset.lstat()
+                versions[asset.relative_to(root).as_posix()] = [item.st_size, item.st_mtime_ns]
+        identity["sceneFiles"] = versions
     if adjust:identity["adjust"]=adjust
     if theme["type"] in {"video","scene"}:
         identity["fps"]=project["motion"]["fps"]
@@ -578,7 +589,8 @@ def prepare_graphics(request, fast=False):
     baked=request.get("baked",{})
     time_variants=None if fast else request.get("timeVariants")
     adjust=request.get("adjust")
-    key=graphic_key(theme,project,baked,time_variants,adjust)
+    key=graphic_key(theme,project,baked,time_variants,adjust,
+                    generated=(Path(request["cacheRoot"]).resolve(),Path(request["scratchRoot"]).resolve()))
     root = Path(request["cacheRoot"])/"scenes"/key
     if fast and not (root/"场景.json").is_file():root=Path(request["cacheRoot"])/"previews"/key
     saved = root/"场景.json"
