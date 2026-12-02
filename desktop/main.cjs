@@ -46,6 +46,11 @@ async function openWindow(store, dist) {
   window.webContents.on('will-navigate',(event,url)=>{
     if (url!==window.webContents.getURL()) event.preventDefault();
   });
+  window.on('close',event=>{
+    if(quitReady)return;
+    event.preventDefault();
+    app.quit();
+  });
   window.once('ready-to-show',()=>window.show());
   const dev=process.env.YINGCHUANG_DEV_URL;
   if (dev) await window.loadURL(dev);
@@ -93,10 +98,23 @@ if(app.requestSingleInstanceLock())app.whenReady().then(setup).catch(error=>{con
 else app.quit();
 app.on('second-instance',focusWindow);
 app.on('window-all-closed',()=>app.quit());
-app.on('before-quit',event=>{
+app.on('before-quit',async event=>{
   if(quitReady)return;
   event.preventDefault();
   if(shuttingDown)return;
   shuttingDown=true;
-  void Promise.resolve(stop?.()).finally(()=>{quitReady=true;app.quit();});
+  try {
+    if(window&&!window.isDestroyed()&&!window.webContents.isCrashed()&&
+        await window.webContents.executeJavaScript('window.yingchuang?.flushBeforeClose()')===false){
+      shuttingDown=false;
+      return;
+    }
+  } catch(error) {
+    shuttingDown=false;
+    console.error('关闭应用前保存失败',error);
+    return;
+  }
+  try { await stop?.(); }
+  catch(error) { console.error(error); }
+  finally { quitReady=true;app.quit(); }
 });

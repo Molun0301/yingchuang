@@ -4,6 +4,7 @@ const listen = (name,callback) => {
   const listener=(_event,value)=>callback(value);
   ipcRenderer.on(name,listener);return ()=>ipcRenderer.removeListener(name,listener);
 };
+let beforeClose;
 // 界面可用的全部接口；参数与返回值见 src/types.ts 的 Bridge，约定见 docs/开发文档/32数据模型与接口/接口约定.md。
 contextBridge.exposeInMainWorld('yingchuang',{
   bootstrap:()=>invoke('bootstrap'),refresh:()=>invoke('refresh'),onLibrary:callback=>listen('library-change',callback),
@@ -23,6 +24,8 @@ contextBridge.exposeInMainWorld('yingchuang',{
   onQueue:callback=>listen('queue-change',callback),onBuilds:callback=>listen('builds-change',callback),
   showBuild:id=>invoke('show-build',id),openOutput:()=>invoke('open-output'),buildReport:id=>invoke('build-report',id),buildPreview:id=>invoke('build-preview',id),removeBuild:id=>invoke('remove-build',id),
   openTheme:id=>invoke('open-theme',id),openWorkshop:workshopId=>invoke('open-workshop',workshopId),windowControl:action=>invoke('window-control',action),
+  onBeforeClose:callback=>{ beforeClose=callback;return ()=>{beforeClose=undefined;}; },
+  flushBeforeClose:()=>beforeClose?.()??true,
   onPreviewProgress:callback=>listen('preview-progress',callback),onPreviewReady:callback=>listen('preview-ready',callback),
   updateCheck:()=>invoke('update-check'),updateChangelog:()=>invoke('update-changelog'),updateDownload:()=>invoke('update-download'),updateCancel:()=>invoke('update-cancel'),
   updateInstall:()=>invoke('update-install'),updateSettings:patch=>invoke('update-settings',patch),openRelease:url=>invoke('open-release',url),

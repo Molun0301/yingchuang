@@ -103,13 +103,19 @@ export function Editor({ theme, state, onClose, onState, onToast }: Props) {
   };
   useEffect(() => { if (tab === 'layers' && data?.detail.layers.length && !Object.keys(thumbnails).length) void window.yingchuang.layerThumbnails(theme.id).then(setThumbnails).catch(() => {}); }, [tab, Boolean(data)]);
   useEffect(() => { if (tab === 'widgets' && !selection.length && project?.widgets.length) setSelection([project.widgets[0].key]); }, [tab, Boolean(project)]);
+  useEffect(() => window.yingchuang.onBeforeClose?.(flushForClose), [history.flush, onToast]);
+
+  async function flushForClose() {
+    try { await history.flush(); return true; }
+    catch (failure) { saveError(failure as Error); return false; }
+  }
 
   /** 关闭只等落盘，不受加载或转换状态影响 */
   async function close() {
     if (closing.current) return;
     closing.current = true;
-    try { await history.flush(); onClose(); }
-    catch (failure) { closing.current = false; saveError(failure as Error); }
+    if (await flushForClose()) onClose();
+    else closing.current = false;
   }
   async function convert() {
     if (!project || starting) return;

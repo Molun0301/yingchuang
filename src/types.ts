@@ -100,6 +100,7 @@ export type Bridge = {
   onBuilds(callback: (builds: Build[]) => void): () => void;
   showBuild(id: string): Promise<void>; openOutput(): Promise<void>; buildReport(id: string): Promise<BuildReport>; buildPreview(id: string): Promise<string>; removeBuild(id: string): Promise<Build[]>;
   openTheme(id: string): Promise<void>; openWorkshop(workshopId: string): Promise<void>; windowControl(action: string): Promise<void>;
+  onBeforeClose?(callback: () => Promise<boolean>): () => void;
   onPreviewProgress(callback: (event: { id: string; phase: string; progress: number }) => void): () => void;
   onPreviewReady(callback: (event: { id: string; requestId: number; data?: Preview; error?: string }) => void): () => void;
   updateCheck(): Promise<UpdateRelease>; updateChangelog(): Promise<UpdateChangelog | null>; updateDownload(): Promise<UpdateDownload | null>; updateCancel(): Promise<void>;

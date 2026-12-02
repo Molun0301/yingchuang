@@ -12,6 +12,7 @@ async function editor(t) {
   const file = path.join(data, '映窗.json'), title = '作品保存测试壁纸';
   let app;
   t.after(async () => {
+    await fs.rm(file + '.writing', { recursive: true, force: true });
     try { await app?.close(); }
     finally { await fs.rm(root, { recursive: true, force: true }); }
   });
@@ -56,4 +57,13 @@ test('自动保存写盘失败会提示，恢复写入后关闭编辑器保存�
   await close.waitFor({ state: 'hidden' });
   assert.equal(await saved(), '恢复后保存');
   assert.equal(await (await open()).inputValue(), '恢复后保存');
+});
+
+test('改完后立即走原生窗口关闭路径，最后一笔编辑仍先写回磁盘', async t => {
+  const { app, input, saved } = await editor(t);
+  await input.fill('关闭前的最后修改');
+  const closed = app.waitForEvent('close', { timeout: 10000 });
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+  await closed;
+  assert.equal(await saved(), '关闭前的最后修改');
 });
