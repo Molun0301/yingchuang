@@ -5,33 +5,33 @@ from threading import Lock
 import imageio_ffmpeg
 
 
-_encoder = None
+_encoders = {}
 _probe_lock = Lock()
 
 
-def encoder():
-    global _encoder
-    # 场景视频与资源压缩会由多个线程同时进入，只让首次调用执行探测。
+def encoder(size=(320, 240)):
+    # 场景视频与资源压缩会并行，同一输出尺寸只探测一次。
     with _probe_lock:
-        if _encoder is None:
+        if size not in _encoders:
             ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+            width, height = size
             for candidate in ("h264_nvenc", "h264_qsv", "h264_amf"):
                 result = subprocess.run(
                     [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
-                     "-f", "lavfi", "-i", "testsrc=size=320x240:rate=1", "-frames:v", "1",
+                     "-f", "lavfi", "-i", f"testsrc=size={width}x{height}:rate=1", "-frames:v", "1",
                      "-an", "-c:v", candidate, "-pix_fmt", "yuv420p", "-f", "null", "-"],
                     capture_output=True)
                 if result.returncode == 0:
-                    _encoder = candidate
+                    _encoders[size] = candidate
                     break
             else:
-                _encoder = "libx264"
-    return _encoder
+                _encoders[size] = "libx264"
+        return _encoders[size]
 
 
-def encoder_args(quality=None, preset=None):
+def encoder_args(quality=None, preset=None, *, size=(320, 240)):
     """质量模式映射原 CRF 数值；未指定质量时由调用方提供固定码率。"""
-    name = encoder()
+    name = encoder(size)
     args = ["-c:v", name]
     if name == "libx264":
         if preset is not None:

@@ -144,7 +144,7 @@ def _fit_video(path, info, crop, target, crf, budget, mirror=False, matrix=None)
         subprocess.run(
             [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
              "-i", str(path), "-map", "0:v:0", "-map", "0:a?", "-vf", filters,
-             *encoder_args(quality=crf), "-pix_fmt", "yuv420p",
+             *encoder_args(quality=crf,size=size), "-pix_fmt", "yuv420p",
              "-maxrate", str(rate), "-bufsize", str(rate * 2), "-c:a", "copy", "-movflags", "+faststart",
              str(temporary)], check=True, capture_output=True)
         temporary.replace(path)
