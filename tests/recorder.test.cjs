@@ -5,6 +5,11 @@ const Module = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const { gunzipSync } = require('node:zlib');
+const { createPipeline } = require('../desktop/pipeline.cjs');
+const { ConversionQueue } = require('../desktop/queue.cjs');
+const { model } = require('../desktop/projects.cjs');
+const devices = require('../desktop/devices.json');
 
 const launches = new EventEmitter(), handlers = new Map();
 let windowId = 0;
@@ -43,4 +48,65 @@ test('磁盘写满时逐层烘焙立即结束并关闭窗口', { skip: process.p
   await result;
   assert(window.isDestroyed());
   await assert.rejects(fs.access(dir), { code: 'ENOENT' });
+});
+
+test('取消同尺寸机型的并行烘焙后，另一项完成并发布可复用的帧缓存', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'yingchuang-bake-cancel-'));
+  const source = path.join(root, 'scene.json'), cache = path.join(root, 'cache');
+  const scene = { objects: [{ id: 1, image: 'models/layer.json', origin: '160 90 0' }] };
+  await fs.writeFile(source, JSON.stringify(scene));
+  const theme = { id: '场景', title: '场景', type: 'scene', source, available: true };
+  const selected = ['xiaomi-17-pro-max', 'xiaomi-18-pro-max'].map(id => devices.find(device => device.id === id));
+  const exported = [];
+  const runWorker = async input => {
+    if (input.operation === 'inspect') return { sourceSize: [320, 180], renderable: true, daytimeLayerIds: [],
+      scriptInput: { scene, properties: {}, width: 320, height: 180, clockLayerIds: [] } };
+    if (input.operation === 'layer-plans') return [{ targets: [{ id: 1, kind: 'image' }], adjust: [] }];
+    assert.equal(input.operation, 'export');
+    const { dir } = input.baked[1];
+    assert.equal(gunzipSync(await fs.readFile(path.join(dir, 'frames.rgba.gz'))).length, 2 * 16 * 16 * 4);
+    assert.equal(JSON.parse(await fs.readFile(path.join(dir, 'baked.json'), 'utf8')).dir, dir);
+    exported.push(dir);
+    return {};
+  };
+  const pipeline = createPipeline({ userData: root, workers: { runWorker }, resources: { rendererUrl: () => 'test:' },
+    liveTheme: () => ({}), recorder, currentDevice: () => selected[0] });
+  const queue = new ConversionQueue(pipeline.exportWallpaper, 2);
+  t.after(async () => {
+    queue.cancel();
+    await queue.whenIdle();
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  const windows = [], opened = Promise.withResolvers(), cancelled = Promise.withResolvers();
+  const observe = window => { windows.push(window); if (windows.length === 2) opened.resolve(); };
+  launches.on('window', observe);
+  t.after(() => launches.off('window', observe));
+  const inputs = selected.map(device => ({ theme, project: model.create({ hasClock: false }), device, mode: 'layers' }));
+  const [first] = queue.add(inputs);
+  await opened.promise;
+  const meta = { id: 1, width: 16, height: 16, count: 2, fade: 0, fps: 15, bbox: [0, 0, 16, 16] };
+  const frame = new Uint8Array(16 * 16 * 4);
+  for (const window of windows) {
+    const event = { sender: window.webContents };
+    await handlers.get('recorder-layer')(event, meta);
+    await handlers.get('recorder-frame')(event, frame);
+  }
+  assert.deepEqual(await fs.readdir(path.join(cache, 'bakes')), []);
+  queue.on('change', items => { if (items[0].status === 'cancelled') cancelled.resolve(); });
+  queue.cancel(first.id);
+  await cancelled.promise;
+  const remaining = windows.find(window => !window.isDestroyed());
+  const event = { sender: remaining.webContents };
+  await handlers.get('recorder-frame')(event, frame);
+  await handlers.get('recorder-done')(event);
+  await queue.whenIdle();
+  assert.deepEqual(queue.snapshot().map(item => item.status), ['cancelled', 'done']);
+
+  queue.add([inputs[0]]);
+  await queue.whenIdle();
+  assert.equal(queue.snapshot()[2].status, 'done');
+  assert.equal(windows.length, 2);
+  assert.equal(exported.length, 2);
+  assert.equal(exported[0], exported[1]);
+  assert.deepEqual(await fs.readdir(cache), ['bakes']);
 });

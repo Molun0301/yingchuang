@@ -36,7 +36,9 @@ test('主进程烘焙接线：曲线参考场景、合并成员状态、调色�
     observationJob:async()=>({mode:'lut',patch:{hidden:[],transparent:false},full:{width:320,height:256}}),
     worker:async input=>{planning=input;return structuredClone(plans);},
     measureLuts:async({tasks})=>{measurements=tasks;return Object.fromEntries(tasks.map(task=>[task.key,Object.fromEntries(task.job.lut.targets.map(id=>[id,{size:9,table:[0,1,2],positional:id===21}]))]));},
-    fs:{stat:async()=>({mtimeMs:0,size:10}),readFile:async()=>{throw Error('尚未缓存');},mkdir:async()=>{},writeFile:async()=>{}},
+    fs:{stat:async()=>({mtimeMs:0,size:10}),readFile:async()=>{throw Error('尚未缓存');},mkdir:async()=>{},writeFile:async()=>{},
+      mkdtemp:async prefix=>prefix+'暂存',rm:async()=>{}},
+    existsSync:()=>false,renameSync:()=>{},
     bake:async({tasks})=>{baking=tasks;return tasks.map(task=>Object.fromEntries(task.job.targets.map(id=>[id,{dir:task.dirs[id],count:1}])));},
     pruneBakes:async()=>{},holdBakes:()=>{},releaseBakes:()=>{},
   });
@@ -78,7 +80,14 @@ async function bakingCase({objects,sceneAt=()=>({objects}),minutes=[0,720],adjus
       return Object.fromEntries(tasks.map(task=>[task.key,Object.fromEntries(task.job.lut.targets.map(id=>[id,{size:9,table:[id,task.job.minute,0],positional:false,inputError:0}]))]));
     },
     fs:{stat:async()=>({mtimeMs:0,size:10}),readFile:async file=>{if(!files.has(file))throw Error('尚未缓存');return files.get(file);},
-      mkdir:async()=>{},writeFile:async(file,value)=>files.set(file,value),utimes:async()=>{}},
+      mkdir:async()=>{},writeFile:async(file,value)=>files.set(file,value),utimes:async()=>{},
+      mkdtemp:async prefix=>prefix+'暂存',rm:async()=>{}},
+    existsSync:folder=>files.has(path.join(folder,'baked.json')),
+    renameSync:(from,to)=>{
+      const source=path.join(from,'baked.json');
+      files.set(path.join(to,'baked.json'),files.get(source));
+      files.delete(source);
+    },
     bake:async({tasks})=>{baking.push(...tasks);return tasks.map(task=>Object.fromEntries(task.job.targets.map(id=>[id,{dir:task.dirs[id],count:1}])));},
     pruneBakes:async()=>{},holdBakes:()=>{},releaseBakes:()=>{},
   });

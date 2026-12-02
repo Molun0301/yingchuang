@@ -270,7 +270,7 @@ async function bake({ tasks, rendererUrl, signal, onProgress, windows = 2 }) {
   const shares = parts.map(() => 0), results = tasks.map(() => ({})), controller = new AbortController();
   const stop = () => controller.abort();
   signal?.addEventListener('abort', stop, { once: true });
-  let next = 0;
+  let next = 0, failure;
   const run = async () => {
     while (next < parts.length) {
       const k = next++, { index, job, dirs, targets } = parts[k];
@@ -281,7 +281,8 @@ async function bake({ tasks, rendererUrl, signal, onProgress, windows = 2 }) {
   };
   try {
     // 一个窗口失败时立即停止其余窗口，不让它们空跑到超时。
-    await Promise.all(Array.from({ length: Math.min(windows, parts.length) }, () => run().catch(error => { stop(); throw error; })));
+    await Promise.all(Array.from({ length: Math.min(windows, parts.length) }, () => run().catch(error => { failure ??= error; stop(); })));
+    if (failure) throw failure;
     return results;
   } finally { signal?.removeEventListener('abort', stop); }
 }

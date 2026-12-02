@@ -1,6 +1,7 @@
 const path = require('node:path');
 const os = require('node:os');
 const fs = require('node:fs/promises');
+const { existsSync, renameSync } = require('node:fs');
 const { spawn } = require('node:child_process');
 const { randomUUID, createHash } = require('node:crypto');
 const { evaluateScene, sceneEvaluator, scriptInput, sceneState } = require('./scenescript.cjs');
@@ -136,7 +137,7 @@ function createPipeline({ userData, workers, resources, liveTheme, recorder, des
   // 逐层烘焙：每秒十五帧观察最多十二秒，检出周期后独立定时；未检出时沿用四秒与半秒淡化。
   // version 随烘焙算法变化递增，使旧缓存失效。
   // 十二秒观察为最长十一秒的候选留出至少一秒复核；完整帧缓存仍只有四秒加淡化。
-  const BAKE={fps:15,seconds:4,maxSeconds:12,fade:.5,warmup:1,version:11};
+  const BAKE={fps:15,seconds:4,maxSeconds:12,fade:.5,warmup:1,version:12};
   /**
    * 逐层烘焙。不随时段变化的图层按当前时刻渲染；随时段变化的图层在各状态的代表时刻分别渲染。
    * 返回 {baked, byScene}：byScene[场景下标][对象编号] 为该时段变体的烘焙记录。
@@ -222,11 +223,26 @@ function createPipeline({ userData, workers, resources, liveTheme, recorder, des
       if(pending.length){
         // 各时段状态缺少的图层一起分给多个窗口并行渲染，窗口数按处理器核数决定。
         const windows=Math.min(8,Math.max(2,Math.floor(os.cpus().length/4)));
-        const results=await bake({tasks:pending.map(entry=>({job:entry.job,dirs:entry.dirs})),rendererUrl:rendererUrl(),signal,windows,onProgress:share=>progress((cached+share*(total-cached))/total)});
-        await Promise.all(pending.map((entry,k)=>Promise.all(entry.missing.map(async id=>{
-          entry.result[id]=results[k][id]||{empty:true};
-          await fs.mkdir(entry.dirs[id],{recursive:true});await fs.writeFile(path.join(entry.dirs[id],'baked.json'),JSON.stringify(entry.result[id]));
-        }))));
+        const cache=path.join(userData,'cache');
+        await fs.mkdir(path.join(cache,'bakes'),{recursive:true});
+        const staging=await fs.mkdtemp(path.join(cache,'bake-'));
+        try {
+          const tasks=pending.map(entry=>({job:entry.job,dirs:Object.fromEntries(entry.missing.map(id=>
+            [id,path.join(staging,path.basename(entry.dirs[id]))]))}));
+          signal?.throwIfAborted();
+          const results=await bake({tasks,rendererUrl:rendererUrl(),signal,windows,onProgress:share=>progress((cached+share*(total-cached))/total)});
+          signal?.throwIfAborted();
+          for(const [index,entry] of pending.entries())for(const id of entry.missing){
+            const dir=entry.dirs[id], staged=tasks[index].dirs[id];
+            const result=results[index][id]||{empty:true};
+            const metadata=result.dir?{...result,dir}:result;
+            await fs.mkdir(staged,{recursive:true});
+            await fs.writeFile(path.join(staged,'baked.json'),JSON.stringify(metadata));
+            // 同进程内发布完整目录。并行任务已发布时，读取它的帧和对应元数据。
+            if(existsSync(dir))entry.result[id]=JSON.parse(await fs.readFile(path.join(dir,'baked.json'),'utf8'));
+            else {renameSync(staged,dir);entry.result[id]=metadata;}
+          }
+        } finally { await fs.rm(staging,{recursive:true,force:true}); }
         await pruneBakes(new Set(prepared.flatMap(entry=>Object.values(entry.dirs))));
       }
       progress(1);
