@@ -84,6 +84,7 @@ test('真实烘焙写流保留逐层帧数与小数帧率，并对回退层扣�
  const {LoopWriter}=require('../desktop/recorder.cjs'),active=new Map();
  const open=vm.runInNewContext(recorderSource.slice(begin,end)+';openBakeWindow',{
   fs:fsp,path,createGzip:zlib.createGzip,zlib:zlib.constants,createWriteStream:fs.createWriteStream,LoopWriter,active,
+  pipeline:require('node:stream/promises').pipeline,
   setTimeout,clearTimeout,Buffer,recorderWindow:()=>({webContents:{id:1,on:()=>{}},isDestroyed:()=>false,destroy:()=>{},loadURL:async()=>{}}),
  });
  try{

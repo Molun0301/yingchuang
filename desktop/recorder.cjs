@@ -3,6 +3,7 @@ const { BrowserWindow, ipcMain } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs/promises');
 const { createWriteStream } = require('node:fs');
+const { pipeline } = require('node:stream/promises');
 const { createGzip, constants: zlib } = require('node:zlib');
 const path = require('node:path');
 const os = require('node:os');
@@ -193,13 +194,13 @@ function bakeWindow(options) { return withWindow(options.signal, () => openBakeW
 async function openBakeWindow({ job, dirs, rendererUrl, signal, onProgress }) {
   if (signal?.aborted) throw new Error('已取消');
   const window = recorderWindow(job), baked = {}, id = window.webContents.id;
-  let current = null, finished = 0;
+  let current = null, directoryReady, finished = 0;
   const close = async () => {
     if (!current) return;
-    const { stream, meta } = current;
+    const { stream, written, meta } = current;
+    stream.end();
+    await written;
     current = null;
-    const file = stream._readableState.pipes[0];
-    await new Promise((resolve, reject) => { file.once('finish', resolve).once('error', reject); stream.end(); });
     baked[meta.id] = { dir: dirs[meta.id], width: meta.width, height: meta.height, count: meta.count - meta.fade, fps: meta.fps, bbox: meta.bbox, period: meta.period };
   };
   return new Promise((resolve, reject) => {
@@ -210,8 +211,17 @@ async function openBakeWindow({ job, dirs, rendererUrl, signal, onProgress }) {
       settled = true; active.delete(id);
       clearTimeout(watchdog); signal?.removeEventListener('abort', abort);
       if (!window.isDestroyed()) window.destroy();
-      if (current) { current.stream.destroy(); current = null; }
-      if (error) { await Promise.all(job.targets.map(target => fs.rm(dirs[target], { recursive: true, force: true }))); reject(error); } else resolve(baked);
+      if (current) {
+        const { stream, written } = current;
+        current = null;
+        stream.destroy(error);
+        await written.catch(() => {});
+      }
+      if (error) {
+        await directoryReady?.catch(() => {});
+        await Promise.all(job.targets.map(target => fs.rm(dirs[target], { recursive: true, force: true })))
+          .then(() => reject(error), reject);
+      } else resolve(baked);
     };
     const abort = () => finish(new Error('已取消'));
     signal?.addEventListener('abort', abort, { once: true });
@@ -223,14 +233,18 @@ async function openBakeWindow({ job, dirs, rendererUrl, signal, onProgress }) {
         await close();
         onProgress(finished++ / job.targets.length);
         // 渲染器里没有画面的图层（被脚本隐藏等）记为空，转换时同样不输出。
+        if (settled) return;
         if (!meta.width) { baked[meta.id] = { empty: true }; return; }
-        await fs.mkdir(dirs[meta.id], { recursive: true });
+        directoryReady = fs.mkdir(dirs[meta.id], { recursive: true });
+        await directoryReady;
+        if (settled) return;
         // 透明区域占多数，低压缩级别即可明显缩小缓存，且不拖慢烘焙。
         const stream = createGzip({ level: 1, strategy: zlib.Z_RLE });
-        stream.pipe(createWriteStream(path.join(dirs[meta.id], 'frames.rgba.gz')));
-        const writer = { write: data => new Promise(done => { if (stream.write(data)) done(); else stream.once('drain', done); }) };
+        const written = pipeline(stream, createWriteStream(path.join(dirs[meta.id], 'frames.rgba.gz')));
+        void written.catch(finish);
+        const writer = { write: data => new Promise((resolve, reject) => stream.write(data, error => error ? reject(error) : resolve())) };
         // 每层独立决定淡化；周期层与静止层原样写入，保留它们自己的帧数和帧率。
-        current = { stream, meta, loop: new LoopWriter(writer, meta.count - meta.fade, meta.fade) };
+        current = { stream, written, meta, loop: new LoopWriter(writer, meta.count - meta.fade, meta.fade) };
       },
       frame: data => { alive(); return current?.loop.push(Buffer.from(data.buffer, data.byteOffset, data.byteLength)); },
       done: async () => { await close(); onProgress(1); await finish(); },
