@@ -51,7 +51,8 @@ type Props = { theme: Theme; state: AppState; onClose: () => void; onState: (val
 export function Editor({ theme, state, onClose, onState, onToast }: Props) {
   const device = state.devices.find(d => d.id === state.settings.deviceId) || state.devices[state.devices.length - 1];
   const [data, setData] = useState<ThemeDetail | null>(null), [loadError, setLoadError] = useState('');
-  const history = useProject(theme.id), project = history.project;
+  const saveError = (error: Error) => onToast('保存失败：' + cleanError(error.message), 'error');
+  const history = useProject(theme.id, saveError), project = history.project;
   const [tab, setTab] = useState<Tab>('framing'), [selection, setSelection] = useState<WidgetKey[]>([]), [layerId, setLayerId] = useState('');
   const [fonts, setFonts] = useState<FontOption[]>([]), [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const [templatePreview, setTemplatePreview] = useState<Template | null>(null), [focusFont, setFocusFont] = useState<WidgetKey | null>(null);
@@ -107,8 +108,8 @@ export function Editor({ theme, state, onClose, onState, onToast }: Props) {
   async function close() {
     if (closing.current) return;
     closing.current = true;
-    try { await history.flush(); } catch (failure) { onToast('保存失败：' + cleanError((failure as Error).message), 'error'); }
-    onClose();
+    try { await history.flush(); onClose(); }
+    catch (failure) { closing.current = false; saveError(failure as Error); }
   }
   async function convert() {
     if (!project || starting) return;

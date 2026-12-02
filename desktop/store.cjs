@@ -16,9 +16,9 @@ class Store {
       if(migrate)this.save();
     }
   }
-  save() {
+  save(data = this.data) {
     const temp = this.file + '.writing';
-    fs.writeFileSync(temp, JSON.stringify(this.data, null, 2), 'utf8');
+    fs.writeFileSync(temp, JSON.stringify(data, null, 2), 'utf8');
     fs.renameSync(temp, this.file);
   }
   snapshot() {

@@ -27,12 +27,17 @@ class Projects {
     if(saved)return model.normalize({...saved,properties:{...theme.propertyValues,...saved.properties}});
     return model.create({properties:theme.propertyValues,hasClock:(await this.inspect(theme)).hasClock});
   }
-  write(theme, project) {
+  forStorage(theme, project) {
     const saved=model.normalize(project);
     saved.properties=propertyDifferences(saved.properties,theme.propertyValues);
-    this.store.data.projects[theme.id]=saved;
+    return saved;
   }
-  save(theme, project) { this.write(theme,project);this.store.save(); }
+  save(theme, project) {
+    const data=this.store.data;
+    const projects={...data.projects,[theme.id]:this.forStorage(theme,project)};
+    this.store.save({...data,projects});
+    data.projects=projects;
+  }
   fonts(file) { if (file) return this.runWorker({operation:'fonts',folder:path.dirname(file)});
     return this.systemFonts ||= this.runWorker({operation:'fonts'}); }
 
@@ -85,7 +90,7 @@ class Projects {
     if(!template)throw new Error('排版模板不存在。');
     const applied=[];
     for(const theme of themes)applied.push([theme,model.applyTemplate(await this.forTheme(theme),template)]);
-    for(const [theme,project] of applied)this.write(theme,project);
+    for(const [theme,project] of applied)this.store.data.projects[theme.id]=this.forStorage(theme,project);
     this.store.save();
   }
 }

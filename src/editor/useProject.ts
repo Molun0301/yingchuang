@@ -5,9 +5,12 @@ import type { Project } from '../types';
 type History = { past: Project[]; present: Project | null; future: Project[]; key?: string; at: number; revision: number };
 const LIMIT = 100;
 
-export function useProject(id: string) {
+export function useProject(id: string, onSaveError: (error: Error) => void) {
   const [history, setHistory] = useState<History>({ past: [], present: null, future: [], at: 0, revision: 0 });
   const saved = useRef<Project | null>(null), timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined), latest = useRef<Project | null>(null);
+  const writing = useRef(Promise.resolve());
+  const reportError = useRef(onSaveError);
+  reportError.current = onSaveError;
   latest.current = history.present;
   const load = useCallback((project: Project) => { saved.current = project; setHistory({ past: [], present: project, future: [], at: 0, revision: 0 }); }, []);
   /** key 相同且间隔很短的连续修改（拖动滑杆、拖动组件）合成一步撤销 */
@@ -21,16 +24,20 @@ export function useProject(id: string) {
     ? { past: old.past.slice(0, -1), present: old.past[old.past.length - 1], future: [old.present, ...old.future], at: 0, revision: old.revision + 1 } : old), []);
   const redo = useCallback(() => setHistory(old => old.future.length && old.present
     ? { past: [...old.past, old.present], present: old.future[0], future: old.future.slice(1), at: 0, revision: old.revision + 1 } : old), []);
-  const save = useCallback(async () => {
+  const save = useCallback(() => {
     clearTimeout(timer.current);
     const project = latest.current;
-    if (!project || project === saved.current) return;
-    saved.current = project;
-    await window.yingchuang.saveProject(id, project);
+    const task = writing.current.then(async () => {
+      if (!project || project === saved.current) return;
+      await window.yingchuang.saveProject(id, project);
+      saved.current = project;
+    });
+    writing.current = task.catch(() => {});
+    return task;
   }, [id]);
   useEffect(() => {
     if (!history.present || history.present === saved.current) return;
-    timer.current = setTimeout(() => void save().catch(() => {}), 400);
+    timer.current = setTimeout(() => void save().catch(error => reportError.current(error)), 400);
     return () => clearTimeout(timer.current);
   }, [history.present, save]);
   return { project: history.present, revision: history.revision, load, update, undo, redo,
