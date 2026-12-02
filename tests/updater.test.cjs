@@ -14,17 +14,17 @@ const pendingNotes = { version: '0.3.0', notes: '下载时保存的公告', url:
 
 // 直接调用主进程注册的处理函数，保留真实公告判断、缓存写入和下载流程。
 function createUpdater({ current = '0.3.0', outputDirectory = '/已有导出目录', update = { seenVersion: '0.2.0' },
-  fetch = async () => Response.json(release), directory = path.join(os.tmpdir(), '映窗公告测试') } = {}) {
-  const handlers = {}, requests = [], opened = [], module = { exports: {} };
+  fetch = async () => Response.json(release), directory = path.join(os.tmpdir(), '映窗公告测试'), appImage } = {}) {
+  const handlers = {}, requests = [], opened = [], events = [], module = { exports: {} };
   const store = { data: { settings: { outputDirectory, update } }, update(callback) { callback(this.data); } };
   const electron = { app: { getVersion: () => current, getPath: () => directory, once() {} },
     net: { fetch: (...args) => { requests.push(args[0]); return fetch(...args); } },
-    shell: { openExternal: url => { opened.push(url); } } };
+    shell: { openExternal: url => { opened.push(url); }, showItemInFolder: file => { opened.push(file); } } };
   vm.runInNewContext(source, { module, require: name => name === 'electron' ? electron : require(name),
-    process: { env: { YINGCHUANG_UPDATE_CURRENT: current }, platform: process.platform, arch: process.arch },
+    process: { env: { YINGCHUANG_UPDATE_CURRENT: current, APPIMAGE: appImage }, platform: process.platform, arch: process.arch },
     setTimeout() {}, clearTimeout() {}, AbortController });
-  module.exports.installUpdater({ store, handle: (name, callback) => { handlers[name] = callback; }, notify() {} });
-  return { handlers, store, requests, opened, compareVersions: module.exports.compareVersions };
+  module.exports.installUpdater({ store, handle: (name, callback) => { handlers[name] = callback; }, notify: (_channel,event) => events.push(event) });
+  return { handlers, store, requests, opened, events, compareVersions: module.exports.compareVersions };
 }
 
 test('全新安装只记录当前版本，默认输出目录补齐后也不弹公告', async () => {
@@ -116,6 +116,34 @@ test('下载成功后保存该版本公告，重启断网时可以显示', async
   const restarted = createUpdater({ update: store.data.settings.update, fetch: async () => { throw new Error('网络不可用'); } });
   assert.equal((await restarted.handlers['update-changelog']()).notes, release.body);
 });
+
+test('AppImage 目录不可写时，打开已校验下载的位置并保留原程序',
+  { skip: process.platform !== 'linux' || process.getuid?.() === 0 }, async t => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'yingchuang-update-readonly-'));
+    const program = path.join(root, '程序'), appImage = path.join(program, '映窗.AppImage');
+    await fs.mkdir(program);
+    t.after(async () => {
+      await fs.chmod(program, 0o755);
+      await fs.rm(root, { recursive: true, force: true });
+    });
+    const original = Buffer.from('当前程序'), bytes = Buffer.from('已校验更新');
+    await fs.writeFile(appImage, original);
+    const name = `yingchuang-Linux-${process.arch === 'arm64' ? 'arm64' : 'x86_64'}.AppImage`;
+    const data = { ...release, assets: [{ name, size: bytes.length, digest: 'sha256:' + createHash('sha256').update(bytes).digest('hex'),
+      browser_download_url: 'https://example.test/更新' }] };
+    const { handlers, events, opened } = createUpdater({ current: '0.2.0', appImage, directory: path.join(root, '应用数据'),
+      fetch: async url => url.endsWith('/latest') ? Response.json(data) : new Response(bytes) });
+    await handlers['update-check']();
+    const download = await handlers['update-download']();
+    assert.equal(download.canInstall, true);
+    await fs.chmod(program, 0o555);
+    const result = await handlers['update-install']();
+    assert.equal(result.manual, true);
+    assert.equal(events.at(-1).download.canInstall, false);
+    assert.deepEqual(opened, [download.path]);
+    assert.deepEqual(await fs.readFile(appImage), original);
+    assert.deepEqual(await fs.readFile(download.path), bytes);
+  });
 
 test('手动下载可以打开 GitHub 发布页和指定夸克链接', () => {
   const { handlers, opened } = createUpdater();

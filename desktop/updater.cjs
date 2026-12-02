@@ -133,15 +133,22 @@ function installUpdater({ store, handle, notify }) {
 
   async function install() {
     if (!downloaded) throw new Error('请先下载并校验更新。');
-    if (process.platform === 'linux' && process.env.APPIMAGE) {
+    if (process.platform === 'linux' && process.env.APPIMAGE && downloaded.canInstall) {
       const target = process.env.APPIMAGE, temp = target + '.updating';
       try {
         await fs.copyFile(downloaded.path, temp);
         await fs.chmod(temp, 0o755);
         await fs.rename(temp, target);
-      } catch (error) { await fs.rm(temp, { force: true }); throw error; }
-      app.relaunch({ execPath: target }); app.quit();
-      return { manual: false };
+      } catch (error) {
+        await fs.rm(temp, { force: true });
+        if (!['EACCES', 'EPERM', 'EROFS'].includes(error.code)) throw error;
+        downloaded = { ...downloaded, canInstall: false };
+        send({ type: 'downloaded', download: downloaded });
+      }
+      if (downloaded.canInstall) {
+        app.relaunch({ execPath: target }); app.quit();
+        return { manual: false };
+      }
     }
     if (process.platform === 'win32') {
       const target = path.dirname(process.execPath);
