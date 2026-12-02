@@ -91,7 +91,12 @@ async function encoder(ffmpeg, output, width, height, fps, pixelFormat, flip) {
   exit.catch(() => {});
   return {
     exit,
-    write: data => new Promise(resolve => { if (child.stdin.write(data)) resolve(); else child.stdin.once('drain', resolve); }),
+    write: data => new Promise((resolve, reject) => {
+      child.stdin.write(data, error => {
+        if (error) void exit.then(() => reject(error), reject);
+        else resolve();
+      });
+    }),
     finish: () => { child.stdin.end(); return exit; },
     kill: () => { if (child.exitCode === null) child.kill('SIGKILL'); },
   };
@@ -135,9 +140,13 @@ async function recordWindow({ job, output, ffmpeg, rendererUrl, signal, onProgre
       settled = true; active.delete(id);
       clearTimeout(watchdog); clearInterval(sampler); signal?.removeEventListener('abort', abort);
       if (!window.isDestroyed()) window.destroy();
-      if (error) { video.kill(); await video.exit.catch(() => {}); await fs.rm(output, { force: true }); reject(error); return; }
-      try { await video.finish(); resolve({ path: output, width, height, fps: job.fps, duration: body / job.fps, fade: fade / job.fps }); }
-      catch (failure) { reject(failure); }
+      try {
+        if (error) { video.kill(); await video.exit.catch(() => {}); throw error; }
+        await video.finish();
+        resolve({ path: output, width, height, fps: job.fps, duration: body / job.fps, fade: fade / job.fps });
+      } catch (failure) {
+        await fs.rm(output, { force: true }).then(() => reject(failure), reject);
+      }
     };
     const abort = () => finish(new Error('已取消'));
     const accept = async frame => {
@@ -171,6 +180,9 @@ async function recordWindow({ job, output, ffmpeg, rendererUrl, signal, onProgre
         }, Math.max(1500, job.warmup * 1000 / job.fps));
       },
     });
+    void video.exit.then(() => {
+      if (!settled) return finish(new Error('视频编码器在录制完成前退出。'));
+    }, finish);
     window.webContents.on('render-process-gone', (_event, details) => finish(new Error('渲染进程退出：' + details.reason)));
     window.loadURL(rendererUrl + '?mode=record').catch(finish);
   });

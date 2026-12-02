@@ -30,6 +30,27 @@ let recorder;
 try { recorder = require('../desktop/recorder.cjs'); } finally { Module._load = originalLoad; }
 recorder.installRecorderHandlers();
 
+test('编码进程提前退出会结束录制和帧写入，并返回进程的错误', { timeout: 6000 }, async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'yingchuang-record-error-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const opened = once(launches, 'window');
+  const result = assert.rejects(recorder.record({
+    // 使用会立即拒绝编码参数的真实子进程，保留标准输入、错误和退出事件。
+    ffmpeg: process.execPath, output: path.join(root, '录制.mp4'), rendererUrl: 'test:', signal: t.signal,
+    job: { mode: 'step', crop: { width: 320, height: 240 }, frames: 120, fps: 30, fade: 0 }, onProgress() {},
+  }), /视频编码未完成：.*bad option/);
+  const [window] = await opened;
+  const event = { sender: window.webContents };
+  const frame = new Uint8Array(320 * 240 * 4);
+  const feed = (async () => {
+    for (let i = 0; i < 120; i++) await handlers.get('recorder-frame')(event, frame);
+  })();
+  await assert.rejects(feed);
+  await result;
+  assert(window.isDestroyed());
+  assert.deepEqual(await fs.readdir(root), []);
+});
+
 test('磁盘写满时逐层烘焙立即结束并关闭窗口', { skip: process.platform !== 'linux' }, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'yingchuang-bake-error-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
