@@ -170,14 +170,13 @@ function createLibrary({store,resources,onScan,onChange}) {
       let changed=migrateThemeIds(store.data,result.themes);
       const unique=new Map();
       for(const theme of result.themes)if(!unique.has(theme.id))unique.set(theme.id,theme);
-      // 旧作品可能带着完整属性表，等原壁纸可读时才可移除与默认值相同的项。
+      // v1 草稿存的是整张属性表，只在迁移后的首次有效扫描整理差异。
       for(const theme of unique.values()){
         const saved=store.data.projects[theme.id];
-        if(!saved||theme.preset?.missing)continue;
-        const properties=propertyDifferences(saved.properties,theme.propertyValues);
-        if(Object.keys(properties).length!==Object.keys(saved.properties).length){
-          saved.properties=properties;changed=true;
-        }
+        if(!saved?.legacyProperties||theme.preset?.missing)continue;
+        const {legacyProperties,...project}=saved;
+        store.data.projects[theme.id]={...project,properties:propertyDifferences(project.properties,theme.propertyValues)};
+        changed=true;
       }
       if(changed)store.save();
       current={roots:result.roots,themes:[...unique.values()]};scanned=true;

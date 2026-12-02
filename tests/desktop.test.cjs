@@ -205,6 +205,42 @@ test('只把壁纸设置的差异写入作品，重启后与当前默认值合�
   }finally{await fs.rm(dir,{recursive:true,force:true});}
 });
 
+test('Steam 设置追平作品覆写后，刷新和保存其他编辑仍保留覆写',async()=>{
+  const dir=await fs.mkdtemp(path.join(__dirname,'steam-overrides-'));
+  const steam=path.join(dir,'Steam'),engine=path.join(steam,'steamapps/common/wallpaper_engine');
+  const folder=path.join(engine,'projects/myprojects/雪夜');
+  const store=new Store(path.join(dir,'应用数据'));
+  store.update(data=>{data.settings.roots=[steam];});
+  const library=createLibrary({store,resources:{},onScan(){},onChange(){}});
+  const projects=new Projects(store,async()=>({hasClock:false}));
+  const config=value=>fs.writeFile(path.join(engine,'config.json'),JSON.stringify({user:{wproperties:{[folder]:{label:value}}}}));
+  try{
+    await writeWallpaper(folder,{title:'雪夜',type:'web',file:'index.html',
+      general:{properties:{label:{type:'textinput',value:'作者默认'}}}});
+    await fs.writeFile(path.join(folder,'index.html'),'<!doctype html>');
+    const theme=()=>library.current.themes.find(item=>item.folder===folder);
+    await config('Steam 初始设置');
+    await library.scan();
+    const edited=await projects.forTheme(theme());
+    edited.properties.label='映窗覆写';
+    projects.save(theme(),edited);
+
+    await config('映窗覆写');
+    await library.scan();
+    const readDisk=()=>new Store(path.dirname(store.file)).data.projects[theme().id].properties.label;
+    assert.equal(readDisk(),'映窗覆写');
+    const reframed=await projects.forTheme(theme());
+    reframed.framing.x=.7;
+    projects.save(theme(),reframed);
+
+    await config('Steam 后来的设置');
+    await library.scan();
+    assert.equal(theme().propertyValues.label,'Steam 后来的设置');
+    assert.equal(readDisk(),'映窗覆写');
+    assert.equal((await projects.forTheme(theme())).properties.label,'映窗覆写');
+  }finally{library.close();await fs.rm(dir,{recursive:true,force:true});}
+});
+
 test('批量任务使用快照，单项失败后继续下一项',async()=>{
   const seen=[];let release;
   const gate=new Promise(resolve=>{release=resolve;});
@@ -381,6 +417,7 @@ test('扫描迁移旧工坊路径键和 v1 全量属性，保留新键已有的�
       const data=JSON.parse(await fs.readFile(file,'utf8'));
       assert.deepEqual(data.favorites,['41',conflict,'42']);
       assert.deepEqual(data.projects['41'].properties,{speed:3});assert(!Object.hasOwn(data.projects,old));
+      assert(!Object.hasOwn(data.projects['41'],'legacyProperties'));
       assert.deepEqual(data.projects['42'].properties,{speed:9});
       assert.deepEqual(data.projects[conflict].properties,{speed:7});
       assert.deepEqual(data.builds.map(record=>record.themeId),['41',conflict,'42','42']);

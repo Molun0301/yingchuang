@@ -10,12 +10,14 @@ const model = createProjectModel(require(process.versions.electron && !process.d
 function migrateStorage(data) {
   const { drafts, ...saved } = data;
   return { ...saved, version: 2,
-    projects: Object.fromEntries(Object.entries(drafts || {}).map(([id,draft])=>[id,model.migrate(draft)])),
+    projects: Object.fromEntries(Object.entries(drafts || {}).map(([id,draft])=>[id,{...model.migrate(draft),legacyProperties:true}])),
     templates: (saved.templates || []).map(model.migrateTemplate) };
 }
 
-function propertyDifferences(properties, defaults) {
-  return Object.fromEntries(Object.entries(properties).filter(([key,value])=>!isDeepStrictEqual(value,defaults[key])));
+function propertyDifferences(properties, defaults, previous = {}) {
+  return Object.fromEntries(Object.entries(properties).filter(([key,value])=>
+    !isDeepStrictEqual(value,defaults[key])||
+    (Object.hasOwn(previous,key)&&isDeepStrictEqual(value,previous[key]))));
 }
 
 class Projects {
@@ -29,7 +31,7 @@ class Projects {
   }
   forStorage(theme, project) {
     const saved=model.normalize(project);
-    saved.properties=propertyDifferences(saved.properties,theme.propertyValues);
+    saved.properties=propertyDifferences(saved.properties,theme.propertyValues,this.store.data.projects[theme.id]?.properties);
     return saved;
   }
   save(theme, project) {
