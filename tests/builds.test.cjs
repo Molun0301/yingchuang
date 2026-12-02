@@ -53,6 +53,17 @@ test('并行导出的同名壁纸使用不同文件，重导只替换同壁纸�
     assert.equal(await builds.preview(replacement.buildId),'yingchuang://asset/'+encodeURIComponent('交互预览.html'));
     assert.deepEqual(await builds.remove(b.buildId),pushed.at(-1));
     assert(existsSync(bRecord.file));assert(!existsSync(bRecord.folder));
+    const bAgain=builds.byId((await run(other)).buildId);
+    assert.equal(path.basename(bAgain.file),'大海_夜景 · 小米 17 Pro · 438274 · 2.mrc');
+    assert.equal(await fs.readFile(bRecord.file,'utf8'),other.theme.id);
+    assert.equal(builds.byId((await run(other)).buildId).file,bAgain.file);
+
+    await builds.remove(replacement.buildId);
+    const fourth={...input,theme:{...input.theme,id:'99887766'}};
+    const fourthRecord=builds.byId((await run(fourth)).buildId);
+    assert.notEqual(fourthRecord.file,aRecord.file);
+    assert.equal(await fs.readFile(aRecord.file,'utf8'),input.theme.id);
+    assert.equal(await fs.readFile(fourthRecord.file,'utf8'),fourth.theme.id);
     assert.deepEqual(new Store(dir).data.builds,store.data.builds);
   }finally{await fs.rm(dir,{recursive:true,force:true});}
 });

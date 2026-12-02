@@ -24,11 +24,16 @@ class Builds {
   prepare({theme,device,outputDirectory}) {
     const stem=safeName(theme.title+' · '+device.name);
     const primary=path.resolve(outputDirectory,stem+'.mrc');
-    const suffix=path.resolve(outputDirectory,stem+' · '+(theme.workshopId||theme.id.slice(0,6))+'.mrc');
+    const suffix=path.resolve(outputDirectory,stem+' · '+(theme.workshopId||theme.id.slice(0,6)));
     const records=[...this.store.data.builds,...this.pending.values()];
-    const occupied=records.some(record=>record.themeId!==theme.id&&fileKey(record.file)===fileKey(primary));
-    const usedSuffix=records.some(record=>sameSlot(record,theme.id,device.id)&&fileKey(record.file)===fileKey(suffix));
-    const id=randomUUID(), outputFile=occupied||usedSuffix?suffix:primary;
+    const previous=this.store.data.builds.find(record=>sameSlot(record,theme.id,device.id)&&
+      record.title===theme.title&&fileKey(path.dirname(record.file))===fileKey(outputDirectory));
+    const occupied=file=>records.some(record=>record!==previous&&fileKey(record.file)===fileKey(file))||
+      (existsSync(file)&&(!previous||fileKey(previous.file)!==fileKey(file)));
+    let outputFile=previous?.file||primary;
+    for(let number=1;occupied(outputFile);number++)
+      outputFile=suffix+(number===1?'':' · '+number)+'.mrc';
+    const id=randomUUID();
     this.pending.set(id,{themeId:theme.id,deviceId:device.id,file:outputFile});
     return {id,outputFile,buildDirectory:path.join(this.root,id)};
   }
