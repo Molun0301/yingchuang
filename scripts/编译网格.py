@@ -1,4 +1,4 @@
-"""生成随转换器分发的网格渲染库，构建工具不进入安装包。"""
+"""生成随转换器分发的网格渲染库，构建工具不进入安装包。macOS 使用 mac。"""
 import argparse
 from pathlib import Path
 import subprocess
@@ -16,11 +16,13 @@ def build(platform):
         compiler=[sys.executable,'-m','ziglang','cc','-target','x86_64-windows-gnu']
     else:
         compiler=['cc','-fPIC']
-    subprocess.check_call([*compiler,'-O3','-s','-shared',str(ROOT/'core/网格渲染.c'),'-o',str(directory/name),'-lm'])
+    # macOS 链接器已不再支持 -s，去掉精简选项，保留输出名 scene-raster.so。
+    strip=[] if platform=='mac' else ['-s']
+    subprocess.check_call([*compiler,'-O3',*strip,'-shared',str(ROOT/'core/网格渲染.c'),'-o',str(directory/name),'-lm'])
     (directory/'scene-raster.pdb').unlink(missing_ok=True)
     return directory/name
 
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('platform',choices=['linux','win'])
+    parser=argparse.ArgumentParser();parser.add_argument('platform',choices=['linux','win','mac'])
     print(build(parser.parse_args().platform))

@@ -95,6 +95,8 @@ function installUpdater({ store, handle, notify }) {
 
   async function download() {
     const selected = release, asset = selected.asset;
+    // 发布页没有当前平台的安装包时（目前是 macOS），不进入下载流程。
+    if (!asset) throw new Error('当前平台不支持在线更新，请到发布页手动下载。');
     // 缺少摘要时无法确认可执行文件的完整性，不进入安装流程。
     if (!/^sha256:[a-f\d]{64}$/i.test(asset.digest || '')) throw new Error('发布文件缺少 SHA-256 校验信息。');
     const abort = new AbortController(); controller = abort; downloaded = null;

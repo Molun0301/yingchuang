@@ -38,17 +38,22 @@ function createWorkers({ core, userData, packaged }) {
   /** 启动一个转换进程：模块导入在读取请求之前完成，所以可以提前启动备用 */
   function launchWorker() {
     let command, args;
+    // 运行时目录的按平台约定：Windows 用 win，macOS 用 mac，其余按 linux。
+    const platform = process.platform==='win32'?'win':process.platform==='darwin'?'mac':'linux';
+    const runtime = packaged ? path.join(process.resourcesPath,'runtime') : path.join(__dirname,'../runtime',platform);
     if (packaged && process.platform === 'linux') {
-      command = path.join(process.resourcesPath,'runtime/converter-worker'); args = [];
+      command = path.join(runtime,'converter-worker'); args = [];
     } else {
       const localPython=path.join(__dirname,process.platform==='win32'?'../.venv/Scripts/python.exe':'../.venv/bin/python');
       command = packaged ? path.join(process.resourcesPath,'runtime/python.exe') : (process.env.YINGCHUANG_PYTHON || (existsSync(localPython)?localPython:'python3'));
       args = ['-I','-X','utf8','-u',path.join(core,'应用桥接.py')];
     }
+    const ffmpeg = path.join(runtime, process.platform==='win32'?'ffmpeg.exe':'ffmpeg');
     const child = spawn(command,args,{ windowsHide:true, detached:process.platform!=='win32', stdio:['pipe','pipe','pipe'],
       env:{ ...process.env, PYTHONIOENCODING:'utf-8', PYTHONUTF8:'1', YINGCHUANG_CORE:core,
-        YINGCHUANG_RUNTIME:packaged?path.join(process.resourcesPath,'runtime'):path.join(__dirname,'../runtime',process.platform==='win32'?'win':'linux'),
-        IMAGEIO_FFMPEG_EXE:path.join(packaged?path.join(process.resourcesPath,'runtime'):path.join(__dirname,'../runtime',process.platform==='win32'?'win':'linux'),process.platform==='win32'?'ffmpeg.exe':'ffmpeg'),
+        YINGCHUANG_RUNTIME:runtime,
+        // 没有随包 FFmpeg 时交给 imageio-ffmpeg 自己的二进制，源码运行不必先准备 runtime。
+        ...(existsSync(ffmpeg)?{IMAGEIO_FFMPEG_EXE:ffmpeg}:{}),
         OPENBLAS_NUM_THREADS:'2', IMAGEIO_FFMPEG_NO_PREVENT_SIGINT:'1' } });
     child.on('error',()=>{});
     return child;
