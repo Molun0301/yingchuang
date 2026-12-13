@@ -186,7 +186,10 @@ def native_raster():
     if os.environ.get("YINGCHUANG_RUNTIME"):directory=Path(os.environ["YINGCHUANG_RUNTIME"])
     elif getattr(sys,"frozen",False):directory=Path(sys.executable).parent
     elif os.environ.get("YINGCHUANG_CORE"):directory=Path(os.environ["YINGCHUANG_CORE"]).parent/"runtime"
-    else:directory=Path(__file__).resolve().parents[1]/"runtime"/("win" if sys.platform=="win32" else "linux")
+    else:
+        platform="win" if sys.platform=="win32" else "mac" if sys.platform=="darwin" else "linux"
+        directory=Path(__file__).resolve().parents[1]/"runtime"/platform
+    # 三个平台都输出 scene-raster.so：macOS 上是 Mach-O 动态库，ctypes 同样能加载。
     library=ctypes.CDLL(str(directory/("scene-raster.dll" if sys.platform=="win32" else "scene-raster.so")))
     function=library.raster_mesh
     pointer=ctypes.c_void_p
