@@ -15,7 +15,7 @@
     "postinstall": "patch-package",
     "package:linux": "npm run build && electron-builder --linux AppImage --publish never",
     "package:mac": "npm run build && electron-builder --mac --dir --publish never",
-    "package:win": "npm run build && electron-builder --win zip --publish never -c.compression=maximum"
+    "package:win": "npm run build && electron-builder --win zip --publish never"
   },
   "dependencies": {
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",

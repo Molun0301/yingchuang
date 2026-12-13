@@ -125,7 +125,7 @@ export function Stage(props: Props) {
           onError={message => { preview.setBusy(false); preview.setError(message); }}
           onReady={() => { setCanvasReady(true); preview.setBusy(false); preview.requestMotion(); }}/>}
         {!props.sampling && !error && (preview.busy || preview.enhancing) && <div className="preview-status"><LoaderCircle size={13} className="spin"/>{preview.busy ? preview.phase : '正在更新预览'}</div>}
-        {!props.sampling && <div className="preview-badge" data-load-ms={loadMs || undefined}>{badge} · {device.width}×{device.height}</div>}
+        {!props.sampling && !(props.tilt && touch) && <div className="preview-badge" data-load-ms={loadMs || undefined}>{badge} · {device.width}×{device.height}</div>}
       </div>
     </div></div>
     <Glass className="preview-tools"><div>

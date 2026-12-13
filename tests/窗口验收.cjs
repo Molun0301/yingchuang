@@ -40,6 +40,8 @@ const {Store}=require('../desktop/store.cjs');
     await page.locator('.inspector-tabs').getByRole('tab',{name:'画面',exact:true}).click();
     await page.getByRole('button',{name:'一键开启透视'}).click();
     await page.getByRole('button',{name:'关闭透视'}).waitFor({timeout:8000});
+    // 小窗口里模式浮标会盖住手指下方的透视内容。
+    await page.locator('.preview-badge').waitFor({state:'hidden',timeout:3000});
     const canvas=page.getByTestId('wallpaper-canvas');
     const area=await canvas.boundingBox();
     const checkSpot=async(x,y,visible)=>{
