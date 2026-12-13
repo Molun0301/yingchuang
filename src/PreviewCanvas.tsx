@@ -104,6 +104,7 @@ export function PreviewCanvas(props:Props) {
   const current=useRef(props);current.current=props;
   const graphics=useRef(new Map<string,HTMLImageElement>()),glyphs=useRef(new Map<string,HTMLImageElement>());
   const boxes=useRef<Box[]>([]),pointer=useRef({x:0,y:0}),elapsed=useRef(0),motion=useRef({x:0,y:0}),guides=useRef<Guide[]>([]);
+  const touch=useRef<{id:number;x:number;y:number}|null>(null);
   const frame=useRef({left:0,top:0,scale:1});
   const drag=useRef<{kind:'scene'|'widgets'|'marquee';x:number;y:number;moved:boolean;framing:Framing;start:Record<string,{x:number;y:number}>;box?:Box}|null>(null);
   /** Shift 在空白处拖出的选框（机型像素） */
@@ -232,7 +233,8 @@ export function PreviewCanvas(props:Props) {
       }
       boxes.current=[];
       const plateUnit = Math.min(width/976,height/596);
-      if (preview.clock?.decorations) widgets.paintDecorations(ctx,glyphs.current,preview.clock.decorations,width,height,plateUnit,motion.current.x);
+      if (preview.clock?.decorations) widgets.paintDecorations(ctx,glyphs.current,preview.clock.decorations,width,height,plateUnit,motion.current.x,
+        tilt?touch.current:null,{left,top,scale,dx:motion.current.x*width*project.motion.amount,dy:motion.current.y*height*project.motion.amount*project.motion.vertical});
       if(preview.clock&&project.showWidgets){
         const values=widgets.values(moment,samples), drawings: (() => void)[] = [];
         for(const row of preview.clock.rows){
@@ -285,7 +287,13 @@ export function PreviewCanvas(props:Props) {
     aria-label="壁纸预览，可滚轮缩放、拖动构图和组件位置" className={`wallpaper-canvas ${ready?'is-ready':''} ${props.tilt?'tilt-mode':''} ${props.live?'live':''}`}
     style={{backgroundImage:props.poster&&!props.live?`url("${props.poster}")`:undefined}}
     onPointerDown={event=>{
-      if(props.tilt)return;
+      if(props.tilt){
+        if(event.isPrimary && event.button===0 && props.project.decorations.some(d=>d.touch)){
+          touch.current={id:event.pointerId,...coords(event)};
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }
+        return;
+      }
       const point=coords(event),x=point.x*props.device.width,y=point.y*props.device.height;
       const hit=props.layers?undefined:[...boxes.current].reverse().find(b=>x>=b.x-9&&x<=b.x+b.w+9&&y>=b.y-8&&y<=b.y+b.h+8);
       const project=props.project;
@@ -302,7 +310,9 @@ export function PreviewCanvas(props:Props) {
       event.currentTarget.setPointerCapture(event.pointerId);
     }}
     onPointerMove={event=>{
-      const point=coords(event);pointer.current={x:(point.x-.5)*2,y:(point.y-.5)*2};
+      const point=coords(event);
+      if(touch.current?.id===event.pointerId){Object.assign(touch.current,point);return;}
+      pointer.current={x:(point.x-.5)*2,y:(point.y-.5)*2};
       const start=drag.current;if(!start)return;
       const {device,project}=props;
       if(!start.moved&&Math.hypot((point.x-start.x)*device.width,(point.y-start.y)*device.height)<3)return;
@@ -324,12 +334,14 @@ export function PreviewCanvas(props:Props) {
       if(!event.altKey&&start.box){const result=snap(start.box,dx,dy,xs,ys);dx=result.dx;dy=result.dy;guides.current=result.guides;}else guides.current=[];
       props.onUpdate(value=>{for(const item of value.widgets){const origin=start.start[item.key];if(origin){item.x=clamp(origin.x+dx/device.width);item.y=clamp(origin.y+dy/device.height);}}},'widgets');
     }}
+    onLostPointerCapture={event=>{if(touch.current?.id===event.pointerId)touch.current=null;}}
     onPointerUp={event=>{
+      if(touch.current?.id===event.pointerId)touch.current=null;
       const start=drag.current;drag.current=null;guides.current=[];
       const m=marquee.current;marquee.current=null;
       if(start?.kind==='marquee'&&m){const hits=boxes.current.filter(box=>box.x<m.x+m.w&&box.x+box.w>m.x&&box.y<m.y+m.h&&box.y+box.h>m.y).map(box=>box.key);props.onSelect([...new Set([...props.selection,...hits])]);}
       if(start&&!start.moved&&start.kind==='scene'&&props.layers){const point=coords(event);pickLayer(point.x*props.device.width,point.y*props.device.height);}
     }}
-    onPointerCancel={()=>{drag.current=null;guides.current=[];marquee.current=null;}} onPointerLeave={()=>{pointer.current={x:0,y:0};}}
+    onPointerCancel={()=>{touch.current=null;drag.current=null;guides.current=[];marquee.current=null;}} onPointerLeave={()=>{pointer.current={x:0,y:0};}}
   />;
 }

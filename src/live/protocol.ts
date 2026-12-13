@@ -14,6 +14,7 @@ export type LiveTheme = {
 export type LivePatch = { hidden: number[]; layers: Record<string, Record<string, unknown>>; fonts: Record<string, string>;
   /** 逐层烘焙：场景底色换成透明，单层画面带透明通道 */
   transparent?: boolean;
+  manualXray?: boolean;
   /** 观察到的自身状态，直接替换场景字段及其用户属性绑定 */
   state?: Record<string, { visible?: boolean; alpha?: number; color?: string; origin?: string; scale?: string; angles?: string; brightness?: number; text?: string }>;
   /** 逐层烘焙：只保留这些图层及其上级，其余对象不载入，降低每帧渲染开销 */

@@ -113,7 +113,24 @@ function reset() {
   autoButton.setAttribute('aria-pressed', 'false');
 }
 function clamp(value, min, max) { return Math.min(max, Math.max(min, value)); }
+let touch = null;
+if (clock?.decorations?.some(item => item.touch)) {
+  document.querySelector('.subtitle').textContent = '按住画面拖动查看透视效果，松开收起。移动鼠标可模拟倾斜。';
+  previewScreen.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    previewScreen.setPointerCapture(event.pointerId);
+    touch = touchPoint(event);
+  });
+  for (const name of ['pointerup','pointercancel','lostpointercapture']) {
+    previewScreen.addEventListener(name, event => { if(touch?.id === event.pointerId) touch = null; });
+  }
+}
+function touchPoint(event) {
+  const box = previewScreen.getBoundingClientRect();
+  return {id:event.pointerId,x:(event.clientX-box.left)/box.width,y:(event.clientY-box.top)/box.height};
+}
 previewScreen.addEventListener('pointermove', event => {
+  if (touch?.id === event.pointerId) { touch = touchPoint(event); return; }
   if (auto) return;
   const box = previewScreen.getBoundingClientRect();
   targetX = clamp(2 * (event.clientX - box.left) / box.width - 1, -1, 1);
@@ -167,7 +184,7 @@ function layerImage(layer, ms, tilt) {
   return seq.frames[index];
 }
 
-function drawClock(date, tiltX) {
+function drawClock(date, tiltX, tiltY) {
   if (!clock) return;
   const left = canvas.width * config['避让左侧比例'];
   const unit = config['时钟排版'] ? Math.min(canvas.width/976,canvas.height/596) : Math.min(canvas.width/976, canvas.height/596,
@@ -176,7 +193,8 @@ function drawClock(date, tiltX) {
   const half = clock.half_width*unit + clock.margin;
   const x = clamp(canvas.width*config['文字中心位置'], left+half, canvas.width-half);
   const y = canvas.height/2;
-  YingchuangWidgets.paintDecorations(ctx, images, clock.decorations || [], canvas.width, canvas.height, unit, tiltX);
+  YingchuangWidgets.paintDecorations(ctx, images, clock.decorations || [], canvas.width, canvas.height, unit, tiltX, touch,
+    {left:sceneLeft,top:sceneTop,scale,dx:tiltX*canvas.width*config['感应幅度'],dy:tiltY*canvas.height*config['感应幅度']*config['纵向感应比例']});
   const samples = config['组件示例'] || {};
   const values = YingchuangWidgets.values(date, samples, samples.lm !== undefined && samples.ld !== undefined ? { lm: samples.lm, ld: samples.ld } : undefined);
   const positioned = [];
@@ -236,7 +254,7 @@ function renderScene(ms, date, tiltX, tiltY) {
     }
     ctx.restore();
   }
-  drawClock(date, tiltX);
+  drawClock(date, tiltX, tiltY);
 }
 
 function frame(time) {

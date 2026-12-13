@@ -18,7 +18,7 @@ import tempfile
 import traceback
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from PIL import Image
+from PIL import Image, ImageChops, ImageOps
 from fontTools.ttLib import TTFont
 import 背屏转换 as converter
 import 背屏时钟 as clockwork
@@ -724,6 +724,55 @@ def selected_clock_fonts(theme,project):
     return selected
 
 
+def xray_layers(theme, project, config):
+    """只读取已启用的 X-ray 混合纹理。光斑、透明度蒙版和普通图层不能充当隐藏图。"""
+    pkg, _, scene, sw, sh, props = loaded_scene(theme, project)
+    objects = scene["objects"]
+    worlds = converter.world_transforms(objects, props, sw, sh, [])
+    assets = SceneAssets(pkg, None, converter.decode_tex)
+    matches = []
+    for obj in objects:
+        state = worlds.get(obj["id"])
+        if not state or "image" not in obj or state["alpha"] <= 0:
+            continue
+        for name, spec in effects_for(obj, props):
+            if name not in ("xray", "x-ray"):
+                continue
+            textures = spec["textures"]
+            if len(textures) < 2 or not textures[1] or textures[1] in ("util/white", "util/white.tex"):
+                continue
+            try:
+                texture = textures[1]
+                ref = re.fullmatch(r"_rt_imageLayerComposite_(\d+)(?:_.*)?", texture, re.I)
+                if ref:
+                    target = next((item for item in objects if str(item["id"]) == ref[1]), {})
+                    _, texture = picture_texture(assets, target["image"])
+                if assets.is_video(texture):
+                    raise ValueError("视频混合纹理暂不支持")
+                image = picture_bitmap(assets, texture).convert("RGBA")
+                size = converter.vector(obj.get("size"), [])
+                if len(size) < 2:
+                    _, base = picture_texture(assets, obj["image"])
+                    size = picture_bitmap(assets, base).size
+                box = converter.layer_geometry(state, size, sh)
+                image.thumbnail((int(config["纹理最长边"]),)*2, Image.Resampling.LANCZOS)
+                if len(textures) > 3 and textures[3] and int(spec["combos"].get("OPACITYMASK", 1)):
+                    mask = picture_bitmap(assets, textures[3]).getchannel("R").resize(image.size)
+                    image.putalpha(ImageChops.multiply(image.getchannel("A"), mask))
+                box["opacity"] *= max(0, min(1, float(spec["values"].get("multiply", 1))))
+                image = finish_frame(image, box)
+                if config["水平翻转"]:
+                    box["x"], box["rotation"] = sw - box["x"], -box["rotation"]
+                    image = ImageOps.mirror(image)
+                placement = {key:box[key] for key in ("x","y","w","h","motion","rotation")}
+                matches.append((image, placement))
+            except ASSET_ERRORS as exc:
+                raise converter.ConversionError(f"无法读取 X-ray 隐藏图层（{obj['id']}） · {exc}") from exc
+    if not matches:
+        raise converter.ConversionError("当前可见图层中没有可读取的标准 X-ray 混合纹理。请检查原壁纸的特效开关。")
+    return matches
+
+
 def prepare_clock(request,config):
     theme,project = request["theme"],request["project"]
     show_widgets = project["showWidgets"]
@@ -766,7 +815,13 @@ def prepare_clock(request,config):
             clockwork.build_clock(stage, config, selected, on_font=save_font)
         if not data: raise converter.ConversionError("没有可保存的组件字体。")
         return data
-    key = digest({"version":CACHE_VERSION,"showWidgets":show_widgets,"font":{k:sha256(x[0]).hexdigest() if x[0] else None for k,x in selected.items()},
+    automatic = any(item.get("kind") == "xray" and item.get("auto") for item in decorations)
+    scene_key = None
+    if automatic:
+        if theme["type"] != "scene" or request.get("recording") or project.get("export", {}).get("mode") == "record":
+            raise converter.ConversionError("自动 X-ray 需要使用场景壁纸的图层模式。")
+        scene_key = graphic_key(theme, project, generated=(Path(request["cacheRoot"]).resolve(), Path(request["scratchRoot"]).resolve()))
+    key = digest({"version":CACHE_VERSION,"scene":scene_key,"showWidgets":show_widgets,"font":{k:sha256(x[0]).hexdigest() if x[0] else None for k,x in selected.items()},
                   "sources":[x[1] for x in selected.values()],"config":{k:v for k,v in config.items() if k!="组件示例"}})
     root = Path(request["cacheRoot"])/"clocks"/key
     file = root/"字形.json"
@@ -778,7 +833,8 @@ def prepare_clock(request,config):
             "rows":[], "assets":[], "fonts":{}, "height":1, "half_width":176, "margin":12}
         if decorations:
             from 装饰图层 import decoration_assets
-            clock["decorations"] = decoration_assets(stage, decorations, config)
+            clock["decorations"] = decoration_assets(stage, decorations, config,
+                                                    xray_layers(theme, project, config) if automatic else [])
             clock["assets"].extend(item["asset"] for item in clock["decorations"])
         atomic_json(stage/"字形.json",clock)
         commit_cache(stage,root,"字形.json")

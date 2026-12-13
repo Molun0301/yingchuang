@@ -110,7 +110,8 @@ function createPipeline({ userData, workers, resources, liveTheme, recorder, des
       }
       layers[id]=copy;
     }
-    return {hidden:detail.clockLayerIds||[],layers,fonts};
+    return {hidden:detail.clockLayerIds||[],layers,fonts,
+      ...(project.decorations?.some(d=>d.kind==='xray'&&d.auto)?{manualXray:true}:{})};
   }
   async function recordTheme(input,signal,progress) {
     const {theme,project,device}=input;
@@ -295,7 +296,7 @@ function createPipeline({ userData, workers, resources, liveTheme, recorder, des
       const together=[id,...(group.members[id]||[])];
       const content=objects.size?sources(together).map(chain):project.properties;
       const minute=together.some(member=>chain(member).some(object=>daytime.has(object.id))||scriptReadsTime(original.get(member)))?group.minute:undefined;
-      dirs[id]=path.join(bakes,createHash('sha256').update(JSON.stringify([theme.id,stat.mtimeMs,stat.size,full,BAKE,layerPeriod,minute,content,together.map(member=>patch.layers[member]),patch.fonts,...(assetVersions?[assetVersions]:[])])).digest('hex').slice(0,24));
+      dirs[id]=path.join(bakes,createHash('sha256').update(JSON.stringify([theme.id,stat.mtimeMs,stat.size,full,BAKE,layerPeriod,minute,content,together.map(member=>patch.layers[member]),patch.fonts,...(patch.manualXray?["manualXray"]:[]),...(assetVersions?[assetVersions]:[])])).digest('hex').slice(0,24));
       try{result[id]=JSON.parse(await fs.readFile(path.join(dirs[id],'baked.json'),'utf8'));await fs.utimes(dirs[id],new Date(),new Date());}
       catch{missing.push(id);}
     }

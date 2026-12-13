@@ -66,6 +66,7 @@ export function Stage(props: Props) {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter id="grade" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="' + matrix.join(' ') + '"/></filter></svg>';
     return 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '#grade")';
   }, [matrix]);
+  const touch = project?.decorations.some(d=>d.kind==='xray' && d.touch);
   const application = theme.type === 'application';
   // 渲染分辨率与目标机型像素对齐，打开时计算一次；之后窗口缩放不再改倍率，避免实时画面整体重载。
   useEffect(() => {
@@ -130,7 +131,7 @@ export function Stage(props: Props) {
       <button className={`icon-button ${!props.playing ? 'active' : ''}`} aria-label={props.playing ? '暂停动效' : '播放动效'} title="播放 / 暂停（空格）" onClick={() => props.onPlaying(!props.playing)}>{props.playing ? <Pause size={17}/> : <Play size={17}/>}</button>
       <span className="tool-divider"/>
       <button className={`tool-button ${!props.tilt ? 'active' : ''}`} title="拖动画面取景、拖动组件排版，滚轮缩放" onClick={() => props.onTilt(false)}><Move size={15}/><span>移动</span></button>
-      <button className={`tool-button ${props.tilt ? 'active' : ''}`} title="移动鼠标模拟倾斜手机" onClick={() => props.onTilt(true)}><MousePointer2 size={15}/><span>倾斜预览</span></button>
+      <button className={`tool-button ${props.tilt ? 'active' : ''}`} title={touch?'按住并拖动查看透视效果':'移动鼠标模拟倾斜手机'} onClick={() => props.onTilt(true)}><MousePointer2 size={15}/><span>{touch?'跟手预览':'倾斜预览'}</span></button>
       <button className={`tool-button ${props.mask ? 'active' : ''}`} title="显示镜头遮挡的位置" onClick={() => props.onMask(!props.mask)}><ScanEye size={15}/><span>镜头遮挡</span></button>
       {timed && <><span className="tool-divider"/><label className="time-scrub" title="预览一天中不同时刻的画面"><Clock3 size={15}/><input type="range" aria-label="预览时刻" min={0} max={1425} step={15} value={props.minute ?? nowMinute} onChange={e => props.onMinute(Number(e.target.value))}/><span>{clockText(props.minute ?? nowMinute)}</span>{props.minute !== null && <button className="icon-button" aria-label="回到当前时间" title="回到当前时间" onClick={() => props.onMinute(null)}><RotateCcw size={12}/></button>}</label></>}
       {mode === 'full' && <button className={`tool-button ${audioUrl ? 'active' : ''}`} title="选择本地音乐，预览壁纸的音频响应" onClick={async () => { if (audioUrl) { setAudioUrl(''); return; } const file = await window.yingchuang.chooseFile('audio-preview'); if (file) setAudioUrl(file); }}><Music size={15}/><span>{audioUrl ? '停止试听' : '试听音乐'}</span></button>}

@@ -1,13 +1,32 @@
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronRight, X } from 'lucide-react';
 import type { Decoration, Project } from '../types';
-import { ColorWell, Slider } from '../controls';
+import { ColorWell, Slider, Toggle } from '../controls';
 import { Select } from '../Select';
 
-const names = { line:'分隔线', circle:'圆形', border:'边框', gradient:'渐变', png:'图片', xray:'X-ray 底图透视（实验）' };
-type Props = { project:Project; update:(change:(p:Project)=>void,key?:string)=>void; onError:(error:Error)=>void };
+const names = { line:'分隔线', circle:'圆形', border:'边框', gradient:'渐变', png:'图片', xray:'X-ray 自选封面' };
+type Props = { themeId:string; layered:boolean; onInteract:(value:boolean)=>void; project:Project; update:(change:(p:Project)=>void,key?:string)=>void; onError:(error:Error)=>void };
 
-export function DecorationPanel({project,update,onError}:Props) {
+export function DecorationPanel({themeId,layered,onInteract,project,update,onError}:Props) {
+  const [checking,setChecking] = useState(false);
+  const automatic = project.decorations.find(layer=>layer.kind==='xray' && layer.auto);
+  async function toggleXray() {
+    if (automatic) {
+      update(p=>{p.decorations=p.decorations.filter(layer=>layer.id!==automatic.id);});
+      onInteract(false);
+      return;
+    }
+    const layer: Decoration = {id:crypto.randomUUID(),kind:'xray',auto:true,touch:true,band:.32,
+      x:.5,y:.5,width:210,height:90,color:'#ffffff',opacity:1,angle:0,thickness:2,endColor:'#ffffff'};
+    setChecking(true);
+    try {
+      // 先验证能读取隐藏图，避免把无法导出的装饰写进作品。
+      await window.yingchuang.clock(themeId,{...project,decorations:[...project.decorations,layer]});
+      update(p=>{p.decorations.push(layer);});
+      onInteract(true);
+    } catch(error) { onError(error as Error); }
+    finally { setChecking(false); }
+  }
   const [selected,setSelected] = useState('');
   const item = project.decorations.find(layer=>layer.id===selected);
   const change = (patch:Partial<Decoration>,key:string) => update(p=>{
@@ -31,15 +50,29 @@ export function DecorationPanel({project,update,onError}:Props) {
     }
     update(p=>p.decorations.push({id,kind,x:.67,y:.55,width:kind==='circle'?90:210,height:kind==='line'?20:90,
       color:'#f5e7d1',endColor:'#ad6284',opacity:.9,angle:0,thickness:2,...(file?{file}:{}),
-      ...(kind==='xray'?{x:.5,y:.5,band:.32,opacity:1}:{})}));
+      ...(kind==='xray'?{x:.5,y:.5,band:.32,opacity:1,touch:true}:{})}));
+    if(kind==='xray') onInteract(true);
     setSelected(id);
   }
-  return <details className="inspector-section advanced"><summary><ChevronRight size={14}/>装饰图层</summary>
+  return <>
+    {(layered || automatic) && <div className="inspector-section">
+      <div className="section-title">X-ray 透视
+        <button className="button secondary" disabled={checking} onClick={()=>void toggleXray()}>
+          {checking?'识别中…':automatic?'关闭透视':'一键开启透视'}
+        </button>
+      </div>
+      <p className="playback-hint">{automatic
+        ? layered?'按住预览画面拖动，松开收起。背屏跟手效果取决于机型的触摸支持。':'自动透视需要切回图层模式。'
+        :'自动读取原壁纸的 X-ray 隐藏图层。仅支持标准混合纹理。'}</p>
+      {automatic && <Slider label="透视窗口宽度" min={5} max={90} suffix="%" value={Math.round((automatic.band??.32)*100)}
+        onChange={v=>update(p=>{const layer=p.decorations.find(d=>d.id===automatic.id);if(layer)layer.band=v/100;},'xray-width')}/>}
+    </div>}
+    <details className="inspector-section advanced"><summary><ChevronRight size={14}/>装饰图层</summary>
     <label className="stack-field"><span>添加装饰</span><Select aria-label="添加装饰" value="" onChange={e=>void add(e.target.value as Decoration['kind'])}>
       <option value="" disabled>选择类型</option>
       {Object.entries(names).map(([kind,label])=><option key={kind} value={kind}>{label}</option>)}
     </Select></label>
-    {project.decorations.map((layer,index)=><div key={layer.id} className={'widget-row'+(selected===layer.id?' selected':'')}>
+    {project.decorations.map((layer,index)=>!layer.auto && <div key={layer.id} className={'widget-row'+(selected===layer.id?' selected':'')}>
       <button className="widget-row-main" onClick={()=>setSelected(layer.id)}>{names[layer.kind]}</button>
       {layer.id===selected && <>
         <button className="icon-button" aria-label="上移装饰" title="移到上一层" disabled={index===project.decorations.length-1} onClick={()=>move(1)}><ArrowUp size={14}/></button>
@@ -49,7 +82,8 @@ export function DecorationPanel({project,update,onError}:Props) {
     </div>)}
     {item && <>
       {item.kind==='xray' ? <>
-        <p className="playback-hint">所选图片铺满屏幕，左右倾斜时透过窗口看到下方的动态壁纸。点击「倾斜预览」试一试。</p>
+        <Toggle label="跟随手指" checked={!!item.touch} onChange={touch=>{change({touch},'touch');onInteract(true);}}/>
+        <p className="playback-hint">{item.touch?'在「跟手预览」按住拖动，透过封面看下方壁纸。松开后恢复封面。':'在「倾斜预览」左右移动鼠标，透过封面看下方壁纸。'}</p>
         <Slider label="透视窗口宽度" min={5} max={90} suffix="%" value={Math.round((item.band ?? .32)*100)} onChange={v=>change({band:v/100},'band')}/>
       </> : <>
       <Slider label="装饰水平位置" min={0} max={100} suffix="%" value={item.x*100} onChange={x=>change({x:x/100},'x')}/>
@@ -63,5 +97,5 @@ export function DecorationPanel({project,update,onError}:Props) {
       {(item.kind==='line'||item.kind==='border') && <Slider label="线条粗细" min={1} max={24} value={item.thickness} onChange={thickness=>change({thickness},'thickness')}/>}
       {(item.kind==='line'||item.kind==='gradient') && <Slider label="装饰方向" min={0} max={360} suffix="°" value={item.angle} onChange={angle=>change({angle},'angle')}/>}
     </>}
-  </details>;
+  </details></>;
 }

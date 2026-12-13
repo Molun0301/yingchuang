@@ -118,14 +118,35 @@
     }
   }
 
-  function paintDecorations(ctx, images, decorations, width, height, unit, tilt = 0) {
+  function paintDecorations(ctx, images, decorations, width, height, unit, tilt = 0, touch = null, frame = null) {
     for (const item of decorations) {
       const image = images.get(item.asset);
       if (!image) continue;
       const w = item.width*unit, h = item.height*unit;
       ctx.save();
       ctx.globalAlpha = item.opacity;
-      if (item.band) {
+      if (item.touch) {
+        const gap = touch ? Math.min(height,width*item.band) : 0;
+        const x = Math.max(0,Math.min(width-gap,(touch?.x ?? 0)*width-gap/2));
+        const y = Math.max(0,Math.min(height-gap,(touch?.y ?? 0)*height-gap/2));
+        const layer = item.placement;
+        if (layer && frame && touch) {
+          ctx.beginPath();
+          ctx.rect(x,y,gap,gap);
+          ctx.clip();
+          const w = layer.w*frame.scale, h = layer.h*frame.scale;
+          ctx.translate(frame.left+layer.x*frame.scale+layer.motion*frame.dx,
+                        frame.top+layer.y*frame.scale+layer.motion*frame.dy);
+          ctx.rotate(layer.rotation*Math.PI/180);
+          ctx.drawImage(image,-w/2,-h/2,w,h);
+        } else if (!layer) {
+          ctx.beginPath();
+          ctx.rect(0,0,width,height);
+          ctx.rect(x,y,gap,gap);
+          ctx.clip('evenodd');
+          ctx.drawImage(image,0,0,width,height);
+        }
+      } else if (item.band) {
         const gap = width * item.band;
         const left = (width - gap) * (1 + Math.max(-1, Math.min(1, tilt))) / 2;
         ctx.beginPath();

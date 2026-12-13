@@ -605,3 +605,101 @@ def test_tap_pauses_then_plays_and_resets_on_resume():
                 if evaluate(command.get("condition"),{"yc_paused":paused})] == [action]
     reset = tree.find("ExternalCommands/Trigger[@action='resume']/VariableCommand[@name='yc_paused']")
     assert reset.get("expression") == "0"
+
+
+@pytest.mark.parametrize("packed",[False,True])
+def test_auto_xray_uses_blend_texture_without_picker(tmp_path, packed):
+    import struct
+    obj = {"id":1,"image":"models/p.json","size":"800 480","origin":"410 240 0","effects":[
+        {"file":"effects/xray/effect.json","visible":False,"passes":[{"textures":[None,"missing"]}]},
+        {"file":"effects/xray/effect.json","passes":[{"textures":[None,"hidden.png","unused_sprite","mask.png"]}]}]}
+    scene = {"general":{"orthogonalprojection":{"width":800,"height":480}},"objects":[obj]}
+    files = {"scene.json":json.dumps(scene).encode(),"models/p.json":b'{"material":"materials/p.json"}',
+             "materials/p.json":b'{"passes":[{"shader":"genericimage4","textures":["base.png"]}]}'}
+    for name,color in [("base","blue"),("hidden","red"),("mask","#808080")]:
+        pixels = BytesIO()
+        Image.new("RGB",(80,48),color).save(pixels,"PNG")
+        files["materials/"+name+".png"] = pixels.getvalue()
+    folder = tmp_path/"source"
+    folder.mkdir()
+    if packed:
+        source = folder/"scene.pkg"
+        index = struct.pack("<I8sI",8,b"PKGV0003",len(files))
+        data = b""
+        for key,blob in files.items():
+            index += struct.pack("<I",len(key))+key.encode()+struct.pack("<II",len(data),len(blob))
+            data += blob
+        source.write_bytes(index+data)
+    else:
+        source = folder/"scene.json"
+        for key,blob in files.items():
+            (folder/key).parent.mkdir(exist_ok=True)
+            (folder/key).write_bytes(blob)
+    project = project_for()
+    project.update(showWidgets=False,decorations=[dict(kind="xray",auto=True,touch=True,band=.3,opacity=1)])
+    project["framing"]["flip"] = True
+    request = {"theme":{"type":"scene","source":str(source)},"project":project,"cacheRoot":tmp_path/"cache","scratchRoot":tmp_path}
+    config = bridge.config_for(project, {"width":800,"height":480,"name":"测试"})
+    stage,clock = bridge.prepare_clock(request,config)
+    item, = clock["decorations"]
+    assert item["placement"]["x"] == 390
+    with Image.open(stage/item["asset"]) as result:
+        assert result.getpixel((4,4)) == (255,0,0,128)
+    base = Image.new("RGBA",(800,480),"blue")
+    base.save(stage/"assets/base.png")
+    layer = dict(id=1,asset="assets/base.png",image=base,x=400,y=240,w=800,h=480,motion=1,rotation=0)
+    package,_ = converter.write_product(stage,800,480,[layer],config,"透视",[],[],{},"scene",clock)
+    with zipfile.ZipFile(package) as archive:
+        tree = ET.fromstring(archive.read("manifest.xml"))
+        with Image.open(BytesIO(archive.read("preview.jpg"))) as cover:
+            assert cover.getpixel((400,240))[2] > 240
+        crop, = tree.findall("Group[@clip='true']")
+        image = crop.find("Image")
+        assert image.get("src") in archive.namelist()
+        for x,y,left,top in [(0,0,0,0),(450,250,330,130),(790,475,560,240)]:
+            v = dict(view_width=800,view_height=480,touch_x=x,touch_y=y,yc_down=1,
+                     scene_left=0,scene_top=0,scene_scale=1,move_x=0,move_y=0)
+            assert evaluate(crop.get("visibility"),v)
+            assert (evaluate(crop.get("x"),v),evaluate(crop.get("y"),v)) == (left,top)
+            assert evaluate(image.get("x"),v)+left == 390
+            assert evaluate(image.get("y"),v)+top == 240
+            assert not evaluate(crop.get("visibility"),dict(v,yc_down=0))
+    project["layers"] = {"1":{"visible":False}}
+    with pytest.raises(ValueError,match="没有可读取"):
+        bridge.prepare_clock(request,config)
+
+
+@pytest.mark.parametrize("action",["mute","pause"])
+def test_xray_drag_never_toggles_video(tmp_path,action):
+    project = project_for()
+    project["export"]["videoTap"] = action
+    project["properties"]["__videoVolume"] = .7
+    cover = tmp_path/"cover.png"
+    Image.new("RGB",(32,32),"red").save(cover)
+    project.update(showWidgets=False,decorations=[dict(kind="xray",touch=True,file=str(cover),band=.25,opacity=1)])
+    config = bridge.config_for(project, {"width":800,"height":480,"name":"测试"})
+    _,clock = bridge.prepare_clock({"theme":{"type":"image"},"project":project,"cacheRoot":tmp_path/"cache","scratchRoot":tmp_path},config)
+    layer = dict(id=3,video="assets/video.mp4",x=400,y=240,w=800,h=480,motion=1,rotation=0)
+    tree = ET.fromstring(converter.make_manifest(800,480,[layer],config,clock))
+    triggers = tree.find("Button/Triggers")
+    up = triggers.find("Trigger[@action='up']")
+    assert up.find("VideoCommand") is not None
+    assert triggers.find("Trigger[@action='up,cancel']/VariableCommand[@name='yc_down']").get("expression") == "0"
+    v = dict(view_width=800,view_height=480,touch_begin_x=500,touch_begin_y=200,touch_x=500,touch_y=200,time_sys=1000)
+    for cmd in triggers.find("Trigger[@action='down']"):
+        v[cmd.get("name")] = evaluate(cmd.get("expression"),v)
+    assert evaluate(up.get("condition"),v)
+    assert not evaluate(up.get("condition"),dict(v,time_sys=1500))
+    v["touch_y"] = 310
+    assert not evaluate(up.get("condition"),v)
+    watch = tree.find("Var[@name='yc_swipe']")
+    v["yc_swipe"] = evaluate(watch.get("expression"),v)
+    assert evaluate(watch.find("Trigger").get("condition"),v)
+    v["yc_dragged"] = evaluate(watch.find("Trigger/VariableCommand").get("expression"),v)
+    v["touch_y"] = 200
+    assert not evaluate(up.get("condition"),v)
+    crops = tree.findall("Group[@clip='true']")
+    assert len(crops) == 4
+    for down in (0,1):
+        v["yc_down"] = down
+        assert sum(evaluate(g.get("w"),v)*evaluate(g.get("h"),v) for g in crops) == 800*480-down*200**2

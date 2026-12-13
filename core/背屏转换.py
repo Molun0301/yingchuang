@@ -691,21 +691,52 @@ def add_graphic(line, row):
             element(line,"Image",src=src,rotation=HAND_EXPRESSIONS[hand],pivotX=pivot,pivotY=pivot,**align)
 
 
+def add_xray(root, item, config):
+    # 窗口跟手，图像保持在原场景坐标。手选封面则裁出窗口以外的四块。
+    opacity = round(item["opacity"] * 255)
+    def crop(x, y, w, h):
+        group = element(root, "Group", x=x, y=y, w=w, h=h, clip="true",
+                        visibility=f"gt({w},0)*gt({h},0)")
+        layer = item.get("placement")
+        if layer:
+            dx = number(config["感应幅度"] * layer["motion"])
+            dy = number(config["感应幅度"] * layer["motion"] * config["纵向感应比例"])
+            cx = f"#scene_left+({number(layer['x'])})*#scene_scale+#move_x*#view_width*{dx}"
+            cy = f"#scene_top+({number(layer['y'])})*#scene_scale+#move_y*#view_height*{dy}"
+            iw, ih = (f"{number(layer[key])}*#scene_scale" for key in ("w", "h"))
+            element(group, "Image", src=item["asset"], x=f"{cx}-({x})", y=f"{cy}-({y})",
+                    w=iw, h=ih, align="center", alignV="center", rotation=number(layer["rotation"]),
+                    pivotX=f"{iw}/2", pivotY=f"{ih}/2", alpha=opacity, antiAlias="true")
+        else:
+            element(group, "Image", src=item["asset"], x=f"0-({x})", y=f"0-({y})",
+                    w="#view_width", h="#view_height", alpha=opacity, antiAlias="true")
+
+    if not item.get("touch"):
+        span = f"#view_width*{number((1-item['band'])/2)}"
+        left, right = f"({span})*(1+#move_x)", f"({span})*(1-#move_x)"
+        crop("0", "0", left, "#view_height")
+        crop(f"#view_width-({right})", "0", right, "#view_height")
+        return
+    gap = f"min(#view_width*{number(item['band'])},#view_height)*#yc_down"
+    left = f"max(0,min(#view_width-({gap}),#touch_x-({gap})/2))"
+    top = f"max(0,min(#view_height-({gap}),#touch_y-({gap})/2))"
+    if item.get("placement"):
+        crop(left, top, gap, gap)
+    else:
+        right, bottom = f"{left}+({gap})", f"{top}+({gap})"
+        crop("0", "0", left, "#view_height")
+        crop(right, "0", f"#view_width-({right})", "#view_height")
+        crop(left, "0", gap, top)
+        crop(left, bottom, gap, f"#view_height-({bottom})")
+
+
 def add_clock(root, layout, config):
     from 背屏时钟 import digit_expression
     if config.get("时钟排版"):
         element(root, "Var", name="clock_unit", expression="min(#view_width/976,#view_height/596)")
         for item in layout.get("decorations", []):
             if item.get("band"):
-                # 两侧裁剪同一张覆盖图，反向抵消右侧分组的位移，保证图片不跟着窗口移动。
-                span = f"#view_width*{number((1-item['band'])/2)}"
-                left = f"({span})*(1+#move_x)"
-                right = f"({span})*(1-#move_x)"
-                for x, width in (("0",left), (f"#view_width-({right})",right)):
-                    group = element(root, "Group", x=x, y="0", w=width, h="#view_height", clip="true",
-                                    visibility=f"gt({width},0)")
-                    element(group, "Image", src=item["asset"], x=f"0-({x})", y="0", w="#view_width",
-                            h="#view_height", alpha=round(item["opacity"]*255), antiAlias="true")
+                add_xray(root, item, config)
                 continue
             element(root, "Image", src=item["asset"], x=f"#view_width*{number(item['x'])}", y=f"#view_height*{number(item['y'])}",
                     w=f"{number(item['width'])}*#clock_unit", h=f"{number(item['height'])}*#clock_unit",
@@ -915,7 +946,24 @@ def make_manifest(sw, sh, layers, c, clock=None, background="#061633"):
         add_clock(root, clock, c)
     # 点击可见区域重新居中；不绘制按钮文字，画面保持简洁。
     button = element(root, "Button", x=f"#view_width*{number(c['避让左侧比例'])}", y="0", w=f"#view_width*{number(1-c['避让左侧比例'])}", h="#view_height", interceptTouch="false")
-    bt = element(element(button, "Triggers"), "Trigger", action="up")
+    triggers = element(button, "Triggers")
+    touch = any(item.get("touch") for item in (clock or {}).get("decorations", []))
+    if touch:
+        # 记住整个手势中发生过的拖动，划回起点也不能触发轻触播放。
+        button.set("interceptTouch", "true")
+        down = element(triggers, "Trigger", action="down")
+        for name, value in (("yc_down", "1"), ("yc_dragged", "0"), ("yc_start", "#time_sys")):
+            element(down, "VariableCommand", name=name, expression=value)
+        distance = "max(abs(#touch_x-#touch_begin_x),abs(#touch_y-#touch_begin_y))"
+        moved = f"gt({distance},#view_width*0.015)"
+        watch = element(root, "Var", name="yc_swipe", expression=f"#yc_down*{moved}", threshold="0")
+        element(element(watch, "Trigger", condition="#yc_swipe"), "VariableCommand", name="yc_dragged", expression="1")
+        tap = f"#yc_down*eq(#yc_dragged,0)*eq({moved},0)*lt(#time_sys-#yc_start,350)"
+        bt = element(triggers, "Trigger", action="up", condition=tap)
+        end = element(triggers, "Trigger", action="up,cancel")
+        element(end, "VariableCommand", name="yc_down", expression="0")
+    else:
+        bt = element(triggers, "Trigger", action="up")
     for axis in ("x", "y"):
         element(bt, "VariableCommand", name="center_" + axis, expression="#g_" + axis)
         element(bt, "VariableCommand", name="smooth_" + axis, expression="0")
@@ -940,13 +988,17 @@ def make_manifest(sw, sh, layers, c, clock=None, background="#061633"):
             if layer.get("video"):
                 element(init,"VideoCommand",target="video_"+str(layer["id"]),command="config",path="'"+layer["video"]+"'",loop="1" if c.get("视频循环",True) else "0",scaleMode="2")
     resume = element(external, "Trigger", action="resume")
+    if touch:
+        element(resume, "VariableCommand", name="yc_down", expression="0")
     if tap_pause:element(resume,"VariableCommand",name="yc_paused",expression="0")
     for name in providers:element(resume,"BinderCommand",name=name,command="refresh")
     element(resume, "VariableCommand", name="motion_ready", expression="0")
     for axis in ("x", "y"):
         element(resume, "VariableCommand", name="smooth_" + axis, expression="0")
-    if has_video:
+    if has_video or touch:
         pause=element(external,"Trigger",action="pause")
+        if touch:
+            element(pause, "VariableCommand", name="yc_down", expression="0")
         for layer in layers:
             if layer.get("video"):
                 target="video_"+str(layer["id"])

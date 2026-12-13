@@ -728,11 +728,13 @@ def draw_clock(canvas, stage, clock, center_x, center_y, unit, samples=None):
         canvas.alpha_composite(bitmap, (round(x-bitmap.width/2),round(y-bitmap.height/2)))
 
     for item in clock.get("decorations", []):
+        if item.get("placement"):
+            continue  # 静态封面没有按下手势，隐藏图不可见。
         w,h = (max(1,round(item[key]*unit)) for key in ("width","height"))
         with Image.open(stage/item["asset"]) as source:
             image = source.convert("RGBA").resize((w,h), Image.Resampling.LANCZOS)
         image.putalpha(image.getchannel("A").point(lambda alpha:round(alpha*item["opacity"])))
-        if item.get("band"):
+        if item.get("band") and not item.get("touch"):
             left = round(w*(1-item["band"])/2)
             image.paste((0,0,0,0), (left,0,w-left,h))
         canvas.alpha_composite(image,(round(item["x"]*canvas.width-w/2),round(item["y"]*canvas.height-h/2)))

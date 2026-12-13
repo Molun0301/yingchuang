@@ -28,6 +28,32 @@ const {Store}=require('../desktop/store.cjs');
     await page.getByRole('textbox',{name:'搜索样例下拉列表'}).fill('24');await page.getByRole('option',{name:'选项 24',exact:true}).click();
     assert.match(await page.getByRole('combobox',{name:'样例下拉列表'}).innerText(),/24/);
     await page.locator('.inspector-tabs').getByRole('tab',{name:'画面',exact:true}).click();
+    await page.getByRole('button',{name:'一键开启透视'}).click();
+    await page.getByRole('button',{name:'关闭透视'}).waitFor({timeout:8000});
+    const canvas=page.getByTestId('wallpaper-canvas');
+    const area=await canvas.boundingBox();
+    const checkSpot=async(x,y,visible)=>{
+      const limit=Date.now()+8000;
+      let color;
+      do {
+        color=await app.evaluate(async({BrowserWindow},point)=>{
+          const shot=await BrowserWindow.getAllWindows()[0].webContents.capturePage({...point,width:2,height:2});
+          return [...shot.toBitmap().subarray(0,4)];
+        },{x:Math.round(area.x+x*area.width),y:Math.round(area.y+y*area.height)});
+        const [b,g,r,a]=color;
+        if(color.length===4 && (r>230&&g<25&&b>100&&b<155&&a>245)===visible)return;
+        await page.waitForTimeout(80);
+      }while(Date.now()<limit);
+      throw Error('窗口透视采样不符 '+JSON.stringify({x,y,visible,color}));
+    };
+    const moveSpot=(x,y)=>page.mouse.move(area.x+x*area.width,area.y+y*area.height);
+    await moveSpot(.48,.26);await page.mouse.down();
+    await checkSpot(.48,.26,true);
+    await moveSpot(.8,.76);
+    await checkSpot(.8,.76,true);await checkSpot(.48,.26,false);
+    await page.mouse.up();await checkSpot(.8,.76,false);
+    await page.getByRole('button',{name:'关闭透视'}).click();
+    console.log('一键识别、按住、二维拖动和松开收起通过');
     const light=page.getByRole('switch',{name:'低负载预览'});
     await light.check(); assert(await light.isChecked()); await light.uncheck();
     await page.locator('.inspector-tabs').getByRole('tab',{name:'导出',exact:true}).click();

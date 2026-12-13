@@ -52,3 +52,17 @@ test('倾斜预览只移动透视窗口，保持覆盖图对齐并恢复画布',
     assert.deepEqual(calls, ['clip',[image,0,0,800,480],'restore']);
   }
 });
+
+test('跟手透视只在按住时绘制，裁剪跟随两轴且隐藏图保持场景位置', () => {
+  const {paintDecorations} = require('../core/组件绘制.cjs');
+  const images = new Map([['hidden',{}]]);
+  const item = {asset:'hidden',opacity:1,touch:true,band:.25,placement:{x:400,y:240,w:800,h:480,motion:1,rotation:0}};
+  const rects = [], centers = [];
+  const ctx = {save(){},restore(){},beginPath(){},clip(){},rotate(){},drawImage(){},
+    rect(...v){rects.push(v);},translate(...v){centers.push(v);}};
+  for (const point of [null,{x:.5,y:.5},{x:.99,y:0},null]) {
+    paintDecorations(ctx,images,[item],800,480,1,0,point,{left:0,top:0,scale:1,dx:5,dy:-6});
+  }
+  assert.deepEqual(rects,[[300,140,200,200],[600,0,200,200]]);
+  assert.deepEqual(centers,[[405,234],[405,234]]);
+});

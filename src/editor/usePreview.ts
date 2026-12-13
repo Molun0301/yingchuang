@@ -62,7 +62,7 @@ export function usePreview({ theme, data, project, deviceId, liveView, native }:
   }, [liveView, Boolean(data)]);
 
   // 图层调整变化时重新生成实时渲染页的场景覆盖。
-  const layersKey = project ? JSON.stringify(project.layers) : '';
+  const layersKey = project ? JSON.stringify([project.layers,project.decorations.some(d=>d.auto)]) : '';
   useEffect(() => {
     if (!project || !liveView) return;
     const timer = setTimeout(() => void window.yingchuang.livePatch(theme.id, latest.current!).then(value => { if (alive.current) setPatch(value); })
@@ -71,7 +71,8 @@ export function usePreview({ theme, data, project, deviceId, liveView, native }:
   }, [layersKey, liveView]);
 
   // 组件字形：空闲时立即请求，请求中再有变化就在这一份回来后补发最新的，拖动字号时跟手；生成一次约 70 毫秒。
-  const glyphKey = project ? model.glyphSignature(project) + deviceId + liveView : '';
+  const xrayKey = project?.decorations.some(d=>d.auto) ? JSON.stringify([project.properties,project.layers,project.framing.flip,project.export.mode]) : '';
+  const glyphKey = project ? model.glyphSignature(project) + deviceId + liveView + xrayKey : '';
   useEffect(() => {
     if (!project || !preview) return;
     if (clock.current.running) { clock.current.pending = true; return; }

@@ -167,6 +167,11 @@ function patchScene(text: string, patch: LivePatch, lut?: LutGrid) {
   const hidden = new Set(patch.hidden.map(String));
   for (const object of scene.objects || []) {
     const id = String(object.id);
+    // 跟手窗口由背屏和预览画布绘制，避免原鼠标光斑被烘焙到常显层。
+    if (patch.manualXray && Array.isArray(object.effects)) {
+      object.effects = object.effects.filter((effect:{file?:string}) =>
+        !/(?:^|[\\/])x-?ray(?:[\\/][^\\/]+)?\.json$/i.test(effect.file ?? ''));
+    }
     const state = patch.state?.[id];
     if (state) {
       for (const field of ['visible', 'alpha', 'color', 'origin', 'scale', 'angles', 'brightness'] as const) if (field in state) object[field] = state[field];
