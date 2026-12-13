@@ -721,3 +721,81 @@ def test_xray_feather_adjusts_falloff_without_moving_center():
         assert row[0] == 255 and row[-1] == 0
         assert row == sorted(row,reverse=True)
         assert row[125] == pytest.approx({.1:255,.7:205,1.:128}[feather],abs=2)
+
+
+@pytest.mark.parametrize("day,night", [(540,1200),(1320,360)])
+def test_text_cycle_uses_real_24h_and_preserves_originals(tmp_path,day,night):
+    font = tmp_path/"font.ttf"
+    font.write_bytes(font_data())
+    project = project_for("text","battery")
+    project["textCycle"] = dict(enabled=True,day=day,night=night,dayColor="#000000",nightColor="#ffffff")
+    for w in project["widgets"]:
+        w.update(font=str(font),color="#abcd00")
+    widget_for(project["widgets"],"text").update(text="HI")
+    widget_for(project["widgets"],"time").update(hourFormat="12")
+    widget_for(project["widgets"],"battery").update(graphic={"mode":"bar"})
+    request={"theme":{"type":"image"},"project":project,"cacheRoot":tmp_path/"cache","scratchRoot":tmp_path}
+    config=bridge.config_for(project,dict(width=976,height=596,name="test"))
+    stage,clock = bridge.prepare_clock(request,config)
+    row = next(row for row in clock["rows"] if row["key"]=="text")
+    name = row["segments"][0]["asset"]
+    for file,rgb in [(name,(255,255,255)),(clockwork.day_asset(name),(0,0,0))]:
+        assert file in clock["assets"]
+        with Image.open(stage/file) as glyph:
+            assert any(pixel[:3]==rgb and pixel[3]>240 for pixel in glyph.getdata())
+    for time,color in [(day,(0,0,0)),(night,(255,255,255))]:
+        image=Image.new("RGBA",(976,596))
+        clockwork.draw_clock(image,stage,{**clock,"rows":[row]},488,298,1,{"h":time//60,"m":time%60})
+        assert any(pixel[:3]==color and pixel[3]>245 for pixel in image.getdata())
+    assert not any("day_graphic_" in a for a in clock["assets"])
+    base = Image.new("RGBA",(976,596),"blue")
+    base.save(stage/"assets/base.png")
+    layer = dict(id=1,asset="assets/base.png",image=base,x=488,y=298,w=976,h=596,motion=1,rotation=0)
+    package,_=converter.write_product(stage,976,596,[layer],config,"test",[],[],{},"image",clock)
+    with zipfile.ZipFile(package) as archive:
+        tree=ET.fromstring(archive.read("manifest.xml"))
+        rule=tree.find("Var[@name='yc_ink_day']").get("expression")
+        for minute in range(1440):
+            expected=(minute-day)%1440 < (night-day)%1440
+            assert evaluate(rule,dict(hour24=minute//60,minute=minute%60)) == expected
+            assert clockwork.daytime(clock["textCycle"],minute) == expected
+        for key in ("week","date","time","text"):
+            line=tree.find(f"Group[@name='clock_{key}']")
+            dark,light=line.findall("Group")
+            assert dark.get("visibility")=="eq(#yc_ink_day,0)" and light.get("visibility")=="#yc_ink_day"
+            for a,b in zip(dark,light,strict=True):
+                assert clockwork.day_asset(a.get("src"))==b.get("src")
+                assert a.get("srcid")==b.get("srcid")
+                src=b.get("src")
+                assert (src[:-4]+"_0.png" if b.get("srcid") else src) in archive.namelist()
+        assert not tree.findall("Group[@name='clock_battery']/Group")
+    project["textCycle"]["enabled"]=False
+    _,static=bridge.prepare_clock(request,bridge.config_for(project,dict(width=976,height=596,name="test")))
+    assert "textCycle" not in static
+    assert not any("assets/day_" in f for f in static["assets"])
+    assert all(w["color"]=="#abcd00" for w in project["widgets"])
+
+
+def test_scan_detects_effects_ignores_clock_and_survives_bad_scene(tmp_path):
+    source=tmp_path/"scene.json"
+    base={"id":1,"name":"背景","image":"models/test.json","effects":[
+        {"file":"effects/xray/effect.json","passes":[{"textures":[None,"hidden","particle/halo"]}]},
+        {"file":"effects/blend/effect.json","passes":[{"textures":[None,"白天","黄昏"],
+          "constantshadervalues":{"multiply":{"script":"const START_HOUR = 10; const END_HOUR = 17; return engine.timeOfDay;"},
+          "multiply2":{"script":"const START_HOUR=17; const END_HOUR=20; return engine.timeOfDay;"}}}]}]}
+    scene={"general":{"orthogonalprojection":{"width":200,"height":100}},"objects":[base,
+      {"id":2,"text":{"script":"return new Date().getHours();","value":"08:30"}}]}
+    source.write_text(json.dumps(scene),encoding="utf8")
+    theme={"source":str(source),"id":"ok"}
+    features=bridge.scan_features([{"id":"bad","source":str(tmp_path/"bad.pkg")},theme])
+    assert features["bad"]["unknown"]
+    assert features["ok"]["xray"]==[dict(id="1",name="背景",texture="hidden")]
+    assert len(features["ok"]["time"])==1
+    assert features["ok"]["schedule"]==dict(day=600,night=1200)
+    (tmp_path/"project.json").write_text(json.dumps({"general":{"properties":{
+        "daytime":{"type":"textinput","value":"9"},"nighttime":{"type":"textinput","value":"20:30"}}}}),encoding="utf8")
+    assert bridge.scene_features(theme)["schedule"]==dict(day=540,night=1230,keys={"day":"daytime","night":"nighttime"})
+    base["effects"]=[]
+    base["visible"]={"script":"// engine.timeOfDay\nreturn true;"}
+    source.write_text(json.dumps(scene),encoding="utf8")
+    assert bridge.scene_features(theme)==dict(time=[],xray=[])

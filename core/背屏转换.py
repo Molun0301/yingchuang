@@ -724,6 +724,28 @@ def add_xray(root, item, config):
                 xfermode="dst_out", antiAlias="true", visibility="#yc_down" if item.get("touch") else "true")
 
 
+def timed_ink(root, lines, layout):
+    """共享原有排版变量和数字下标，只有字形资源按本地时刻切换。"""
+    from 背屏时钟 import day_asset
+    cycle = layout.get("textCycle")
+    if not cycle:return
+    day, night = cycle["day"], cycle["night"]
+    minute = "(#hour24*60+#minute)"
+    after, before = f"ge({minute},{day})", f"lt({minute},{night})"
+    condition = f"{after}*{before}" if day < night else f"min(1,{after}+{before})"
+    element(root, "Var", name="yc_ink_day", expression=condition)
+    fixed = {"clock_"+row["key"] for row in layout["rows"] if "visual" in row}
+    for line in lines:
+        if line.get("name") in fixed:continue
+        images = line.findall("Image")
+        night_group = element(line,"Group",visibility="eq(#yc_ink_day,0)")
+        day_group = element(line,"Group",visibility="#yc_ink_day")
+        for image in images:
+            line.remove(image)
+            night_group.append(image)
+            element(day_group,"Image",**{**image.attrib,"src":day_asset(image.get("src"))})
+
+
 def add_clock(root, layout, config):
     from 背屏时钟 import digit_expression
     if config.get("时钟排版"):
@@ -775,6 +797,7 @@ def add_clock(root, layout, config):
                 element(line,"Image",x=f"{number(part['x'])}*#clock_unit",y=f"{number(part.get('y',0))}*#clock_unit",
                         w=f"{number(part['w']+pad)}*#clock_unit",**attrs,**size)
         add_plates(root, plates, boxes)
+        timed_ink(root, lines, layout)
         root.extend(lines)
         return
     margin, half_width = layout["margin"], layout["half_width"]

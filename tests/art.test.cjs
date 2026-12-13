@@ -67,3 +67,25 @@ test('跟手透视仅在按住时显示，圆心贴边时不偏移，场景位�
   assert.deepEqual(calls,[['destination-in',300,140,200,200],['destination-in',692,-100,200,200]]);
   assert.deepEqual(centers,[[405,234],[405,234]]);
 });
+
+test('昼夜配色可与壁纸联动、独立覆盖和跨午夜切换',()=>{
+  const {isDay,paintRow}=require('../core/组件绘制.cjs');
+  const p=model.create({properties:{daytime:'9',nighttime:'20:15'}});
+  assert.equal(p.textCycle.enabled,false);
+  const sig=model.glyphSignature(p);
+  p.textCycle.enabled=true;
+  const schedule={day:420,night:1140,keys:{day:'daytime',night:'nighttime'}};
+  model.syncTextCycle(p,schedule);
+  assert.equal(p.textCycle.day,540);
+  assert.equal(p.textCycle.night,1215);
+  assert.notEqual(model.glyphSignature(p),sig);
+  assert.deepEqual(model.normalize(JSON.parse(JSON.stringify(p))).textCycle,p.textCycle);
+  for(const [minute,expected] of [[539,false],[540,true],[1214,true],[1215,false]])assert.equal(isDay(p.textCycle,minute),expected);
+  Object.assign(p.textCycle,{linked:false,day:1200,night:340});
+  model.syncTextCycle(p,schedule);
+  assert.equal(isDay(p.textCycle,15),true);
+  assert.equal(isDay(p.textCycle,340),false);
+  const files=[], images=new Map([['assets/n.png','white'],['assets/day_n.png','black']]);
+  for(const day of [true,false])paintRow({drawImage:image=>files.push(image)},images,{h:10},{parts:[{file:'assets/n.png',w:10,x:0}]},20,20,1,day);
+  assert.deepEqual(files,['black','white']);
+});

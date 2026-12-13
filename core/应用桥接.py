@@ -179,6 +179,95 @@ def adjustment_layer(obj, props):
     return image in {"models/util/fullscreenlayer.json", "models/util/projectlayer.json", "models/util/composelayer.json"} and bool(specs) and not any(kind == "clouds" for kind, _ in specs)
 
 
+def scene_features(theme):
+    """库扫描只读场景描述、材质与着色器，不执行脚本，不解码贴图。"""
+    pkg, _, scene, _, _, props = converter.read_scene(Path(theme["source"]))
+    objects = scene["objects"]
+    result = {"time": [], "xray": []}
+    scenes = [obj for obj in objects if "text" not in obj]
+    try:
+        shader_ids = set(daytime_layers(EditablePackage(pkg, {}, theme.get("engineRoots", [])), scenes))
+    except ASSET_ERRORS:
+        shader_ids = set()
+
+    def scripts(value):
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if key == "script" and isinstance(child, str):
+                    yield re.sub(r"/\*.*?\*/|//[^\n]*", "", child, flags=re.S)
+                else:
+                    yield from scripts(child)
+        elif isinstance(value, list):
+            for child in value:
+                yield from scripts(child)
+
+    def hour(value):
+        try:
+            raw = str(value).strip()
+            parts = re.fullmatch(r"(\d{1,2}):([0-5]\d)",raw)
+            minute = int(parts[1])*60+int(parts[2]) if parts else round(float(raw)*60)
+            return minute if 0 <= minute < 1440 else None
+        except (ValueError, OverflowError):
+            return None
+
+    # 明确标为白天/夜晚开始时间的属性优先，可跟随用户改动。
+    keys = {}
+    for key, prop in props.items():
+        if not isinstance(prop, dict) or prop.get("type") not in ("textinput","slider"):continue
+        label = re.sub("<[^>]*>", "", str(prop.get("text", "")))
+        for part, pattern in (("day", r"白天开始|日间开始|\bday\s*start"), ("night", r"夜晚开始|夜间开始|\bnight\s*start")):
+            if key.lower() in (part+"time", part+"start") or re.search(pattern, label, re.I):
+                keys[part] = key
+    if len(keys)==2:
+        times = {k:hour(props[v].get("value")) for k,v in keys.items()}
+        if None not in times.values() and times["day"] != times["night"]:
+            result["schedule"] = {**times, "keys":keys}
+
+    for obj in scenes:
+        info = {"id":str(obj["id"]), "name":str(obj.get("name") or obj["id"])[:80]}
+        reason = "昼夜着色器" if obj["id"] in shader_ids else ""
+        for script in scripts(obj):
+            if re.search(r"\bengine\s*\.\s*timeOfDay\b|\.\s*get(?:UTC)?Hours\s*\(",script):
+                reason = "图层读取系统时刻"
+                break
+        if reason:
+            result["time"].append({**info, "reason":reason})
+        for effect in obj.get("effects", []):
+            path = str(effect.get("file","")).replace("\\","/").lower()
+            name = Path(path).parent.name or Path(path).stem
+            for entry in effect.get("passes") or []:
+                slots = entry.get("textures") or []
+                if name in ("xray","x-ray") and "image" in obj and len(slots)>1 and slots[1] and slots[1] not in ("util/white","util/white.tex"):
+                    result["xray"].append({**info,"texture":str(converter.value(slots[1],"属性绑定"))[:120]})
+                if not reason or name!="blend" or "schedule" in result:continue
+                # 多张时段混合图只在白天图和最后时段可确定时推导切换时刻。
+                phases = []
+                for key, value in (entry.get("constantshadervalues") or {}).items():
+                    match = re.fullmatch(r"multiply(\d*)",key,re.I)
+                    if not match:continue
+                    i = int(match[1] or 1)
+                    code = "\n".join(scripts(value))
+                    start = re.search(r"\bSTART_HOUR\s*=\s*([\d.]+)",code)
+                    end = re.search(r"\bEND_HOUR\s*=\s*([\d.]+)",code)
+                    if i<len(slots) and start and end and hour(start[1]) is not None and hour(end[1]) is not None:
+                        phases.append((str(slots[i]),hour(start[1]),hour(end[1])))
+                days = [start for label,start,_ in phases if re.search(r"白天|日间|\bday\b",label,re.I)]
+                if len(days)==1 and phases:
+                    night = max(end for _,_,end in phases)
+                    if days[0]<night:result["schedule"]={"day":days[0],"night":night}
+    if not result["time"]:result.pop("schedule",None)
+    return result
+
+
+def scan_features(themes):
+    result = {}
+    for theme in themes:
+        try:result[theme["id"]] = scene_features(theme)
+        except (ValueError, TypeError, OSError, KeyError, AttributeError, IndexError, RecursionError, struct.error):
+            result[theme["id"]] = {"unknown":True, "time":[], "xray":[]}
+    return result
+
+
 def daytime_layers(pkg, objects):
     assets = SceneAssets(pkg, None, converter.decode_tex)
     def resource(name):
@@ -492,6 +581,7 @@ def config_for(project, device):
               "视频音量": max(0,min(1,float(project.get("properties",{}).get("__videoVolume",0)))),
               "视频循环": project.get("export",{}).get("videoLoop",True),
               "视频轻触": project.get("export",{}).get("videoTap","none"),
+              "昼夜文字": project.get("textCycle") if project.get("textCycle",{}).get("enabled") else None,
               "时钟颜色": {key:widget.get("color","") for key,widget in widgets.items()},
               "导出画质": project.get("export",{}).get("quality","standard")})
     return c
@@ -973,6 +1063,7 @@ def main():
         _,_,scene,width,height,properties=loaded_scene(request["theme"],request["project"])
         clock_ids=[obj["id"] for obj in scene["objects"] if "text" in obj and isinstance(converter.value(obj.get("text"),""),str) and clockwork.clock_roles(obj,converter.value(obj.get("text"),""))]
         result={"scene":scene,"width":width,"height":height,"properties":properties,"clockLayerIds":clock_ids}
+    elif operation == "features": result = scan_features(request["themes"])
     elif operation == "inspect": result = inspect_theme(request)
     elif operation == "layer-thumbnails": result = layer_thumbnails(request)
     elif operation == "layer-plans":

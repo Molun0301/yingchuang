@@ -27,14 +27,17 @@ export type Motion = { amount: number; sensitivity: number; smoothing: number; v
 /** 导出选项；duration、fps、loop、fade 只用于录制模式 */
 export type ExportSettings = { mode: 'layers' | 'record'; quality: 'compact' | 'standard' | 'high'; timeVariation: boolean; layerPeriod: number; videoLoop: boolean; videoTap: 'none' | 'mute' | 'pause'; duration: number; fps: number; loop: boolean; fade: number };
 /** 作品：对一张壁纸的全部编辑，与机型无关（机型是全局设置） */
-export type Project = { version: 3; grade: ColorGrade; plateGroups: PlateGroup[]; decorations: Decoration[]; framing: Framing; showWidgets: boolean; widgets: Widget[]; motion: Motion;
+export type TimeSchedule = {day:number; night:number; keys?:{day:string;night:string}};
+export type TextCycle = {enabled:boolean; linked:boolean; day:number; night:number; dayColor:string; nightColor:string};
+export type SceneFeatures = {time:{id:string;name:string;reason:string}[]; xray:{id:string;name:string;texture:string}[]; unknown?:boolean; schedule?:TimeSchedule};
+export type Project = { version: 3; textCycle:TextCycle; grade: ColorGrade; plateGroups: PlateGroup[]; decorations: Decoration[]; framing: Framing; showWidgets: boolean; widgets: Widget[]; motion: Motion;
   properties: Record<string, unknown>; layers: Record<string, Record<string, unknown>>; export: ExportSettings };
 export type TemplateWidget = Pick<Widget, 'key' | 'x' | 'y' | 'size' | 'align'>;
 export type Template = { id: string; name: string; builtin?: boolean; createdAt?: number;
   layout: { framing: { scale: number; x: number; y: number }; showWidgets: boolean; widgets: TemplateWidget[] } };
 export type Device = { id: string; name: string; series: string; width: number; height: number; safeLeft: number; source: string; camera: { x: number; ys: number[]; r: number }; cornerRadius: number; cameraSource: string };
 /** 壁纸。available 为 false 时当前系统无法转换，reason 直接显示给用户 */
-export type Theme = { id: string; title: string; type: string; preview: string; author: string; workshopId: string; modified: number; propertyCount: number;
+export type Theme = { features?:SceneFeatures; id: string; title: string; type: string; preview: string; author: string; workshopId: string; modified: number; propertyCount: number;
   available: boolean; reason?: string; missingFile?: { entries: string[]; workshopId: string }; preset?: { base: string; baseTitle: string; missing: boolean } };
 export type Property = { key: string; type: string; label: string; value?: unknown; min?: number; max?: number; step?: number; precision?: number; fraction?: boolean; condition?: string; options?: { label: string; value: unknown }[] };
 export type QueueItem = { id: string; themeId: string; title: string; deviceId: string; status: 'waiting' | 'running' | 'done' | 'error' | 'cancelled'; progress: number; phase: string;
@@ -65,7 +68,7 @@ export type SceneLayer = { id: string | number; name?: string; asset: string; vi
 export type ClockRow = { fontFace?: FontFaceInfo; key: RowKey; size: number; w: number; h: number; y: number; language?: 'zh' | 'en'; nx?: number; ny?: number; visible?: boolean; sourceVisible?: boolean; align?: string;
   kind?: string; weekdays?: string[]; digits?: string[]; pieces?: { x: number; w: number; digit?: string; asset?: string }[]; hourFormat?: string;
   segments?: Record<string, unknown>[]; digitW?: number; dot?: { asset: string; w: number }; minus?: { asset: string; w: number }; pad?: number };
-export type Clock = { decorations?: (Pick<Decoration, "touch"|"band"|"width"|"height"|"x"|"y"|"opacity"> & {asset:string;mask?:string})[]; rows: ClockRow[]; assets: string[]; height: number; half_width: number; margin: number; fonts: Record<string, Record<string, unknown>>; warnings?: { key: RowKey; message: string }[] };
+export type Clock = { textCycle?:TextCycle; decorations?: (Pick<Decoration, "touch"|"band"|"width"|"height"|"x"|"y"|"opacity"> & {asset:string;mask?:string})[]; rows: ClockRow[]; assets: string[]; height: number; half_width: number; margin: number; fonts: Record<string, Record<string, unknown>>; warnings?: { key: RowKey; message: string }[] };
 export type Preview = { width: number; height: number; title: string; layers: SceneLayer[]; restored: string[]; notes: string[];
   assetRoot: string; clockRoot: string; clock: Clock | null; config: Record<string, unknown>; videoSpeed?: number; progressive?: boolean; clockError?: string; background?: string;
   details?: Record<string, unknown> };

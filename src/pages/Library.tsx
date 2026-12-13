@@ -25,14 +25,17 @@ export function LibraryPage({ state, favorites, search, appearance, setAppearanc
   useEffect(() => { if (missingTheme) missingDialog.current?.showModal(); }, [missingTheme]);
   const lastSelected = useRef(''), hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const themes = useMemo(() => {
-    let items = state.themes.filter(t => (!favorites || state.favorites.includes(t.id)) && (filter === 'all' || t.type === filter) && t.title.toLowerCase().includes(search.toLowerCase()));
+    let items = state.themes.filter(t => (!favorites || state.favorites.includes(t.id)) && (filter === 'all' || t.type === filter || (filter==='timed' && t.features?.time.length) || (filter==='xray' && t.features?.xray.length)) && t.title.toLowerCase().includes(search.toLowerCase()));
     if (sort === 'name') items = [...items].sort((a, b) => a.title.localeCompare(b.title, 'zh-CN'));
     return items;
   }, [state.themes, state.favorites, favorites, search, filter, sort]);
   useEffect(() => onCount(themes.length), [themes.length]);
   const counts = useMemo(() => {
     const result: Record<string, number> = { all: 0 };
-    for (const t of state.themes) if (!favorites || state.favorites.includes(t.id)) { result.all++; result[t.type] = (result[t.type] || 0) + 1; }
+    for (const t of state.themes) if (!favorites || state.favorites.includes(t.id)) { result.all++; result[t.type] = (result[t.type] || 0) + 1;
+      if(t.features?.time.length) result.timed=(result.timed||0)+1;
+      if(t.features?.xray.length) result.xray=(result.xray||0)+1;
+    }
     return result;
   }, [state.themes, state.favorites, favorites]);
   const builds = useMemo(() => new Map(state.builds.filter(build => build.deviceId === state.settings.deviceId).map(build => [build.themeId, build])), [state.builds, state.settings.deviceId]);
@@ -78,8 +81,8 @@ export function LibraryPage({ state, favorites, search, appearance, setAppearanc
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key);
   }, [themes, selected]);
   const deviceName = state.devices.find(d => d.id === state.settings.deviceId)?.name || '';
-  const filterOptions = [['all', '全部'], ['scene', '场景'], ['video', '视频'], ['web', '网页'], ['application', '应用']].filter(([key]) => key === 'all' || counts[key])
-    .map(([value, label]) => ({ value, label, count: counts[value] || 0, icon: value === 'all' ? undefined : <TypeIcon type={value} size={13}/> }));
+  const filterOptions = [['all', '全部'], ['scene', '场景'], ['video', '视频'], ['web', '网页'], ['application', '应用'], ['timed','随时间变化'], ['xray','X-ray']].filter(([key]) => key === 'all' || counts[key])
+    .map(([value, label]) => ({ value, label, count: counts[value] || 0, icon: ['all','timed','xray'].includes(value) ? undefined : <TypeIcon type={value} size={13}/> }));
   return <>
     <div className="library-toolbar"><Segmented label="壁纸类型" value={filter} onChange={setFilter} options={filterOptions}/>
       <ToolGroup liquid={appearance.material === 'liquid'}><button className={`text-button ${selecting ? 'is-selected' : ''}`} onClick={() => { setSelecting(!selecting); if (selecting) setSelected(new Set()); }}><CheckSquare2 size={15}/>{selecting ? '完成选择' : '多选'}</button>
@@ -91,6 +94,8 @@ export function LibraryPage({ state, favorites, search, appearance, setAppearanc
       <button className="card-picture" aria-label={theme.missingFile ? `查看${theme.title}缺少的文件` : `编辑 ${theme.title}`} onClick={e => { if (selecting || e.ctrlKey || e.metaKey || e.shiftKey) { select(theme.id, e.shiftKey); setSelecting(true); } else open(theme); }}>
         <FadeImage src={theme.preview} alt={theme.title}/><span className="card-shade"/><span className="card-sheen"/>
         <span className="card-tags">{theme.type && <span className="card-type"><TypeIcon type={theme.type}/>{typeNames[theme.type] || theme.type}</span>}{theme.preset && <span className="card-type" title={`原壁纸：${theme.preset.baseTitle || theme.preset.base}`}>预设</span>}
+          {!!theme.features?.time.length && <span className="card-type feature-chip" title={theme.features.time.map(f=>f.name+' · '+f.reason).join('\n')}>随时间变化</span>}
+          {!!theme.features?.xray.length && <span className="card-type feature-chip" title={theme.features.xray.map(f=>f.name+' · '+f.texture).join('\n')}>X-ray</span>}
           {build && <span className="card-type exported" title={`${deviceName} · ${shortDate(build.createdAt)} 导出`}><CircleCheck size={11}/>已导出</span>}
           {!theme.available && !theme.missingFile && <span className="card-type blocked" title={theme.reason}><Ban size={11}/>{theme.preset?.missing ? '缺原壁纸' : '不可用'}</span>}</span>
         {theme.available && <span className="card-edit"><SlidersHorizontal size={13}/>编辑</span>}</button>

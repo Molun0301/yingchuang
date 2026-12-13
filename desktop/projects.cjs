@@ -26,8 +26,10 @@ class Projects {
   }
   async forTheme(theme) {
     const saved=this.store.data.projects[theme.id];
-    if(saved)return model.normalize({...saved,properties:{...theme.propertyValues,...saved.properties}});
-    return model.create({properties:theme.propertyValues,hasClock:(await this.inspect(theme)).hasClock});
+    const project=saved?model.normalize({...saved,properties:{...theme.propertyValues,...saved.properties}})
+      :model.create({properties:theme.propertyValues,hasClock:(await this.inspect(theme)).hasClock});
+    model.syncTextCycle(project,theme.features?.schedule);
+    return project;
   }
   forStorage(theme, project) {
     const saved=model.normalize(project);

@@ -82,9 +82,16 @@
     return { w: x, parts };
   }
 
-  function paintRow(ctx, images, row, layout, x, y, unit) {
+  function isDay(cycle, minute) {
+    if (!cycle) return false;
+    const {day,night} = cycle;
+    return day<night ? minute>=day && minute<night : minute>=day || minute<night;
+  }
+
+  function paintRow(ctx, images, row, layout, x, y, unit, day = false) {
     for (const [index, part] of layout.parts.entries()) {
-      const source = row.pieces?.[index], image = images.get(part.file);
+      const file = day && !row.visual ? part.file.replace('assets/','assets/day_') : part.file;
+      const source = row.pieces?.[index], image = images.get(file);
       if (!image) continue;
       const pad = source?.pad ?? row.pad ?? 0;
       const w = (part.w + 2*pad)*unit, h = ((source?.h ?? row.h) + 2*pad)*unit;
@@ -169,7 +176,7 @@
     }
   }
 
-  const api = { lunar, values, rowParts, widgetText, paintRow, paintPlates, paintDecorations };
+  const api = { isDay, lunar, values, rowParts, widgetText, paintRow, paintPlates, paintDecorations };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.YingchuangWidgets = api;
 })(globalThis);

@@ -64,7 +64,7 @@ async function setup() {
   const resources=createResources(dist);
   const workers=createWorkers({core,userData,packaged:app.isPackaged});
   const currentDevice=()=>deviceById(store.data.settings.deviceId);
-  const library=createLibrary({store,resources,onScan:()=>pipeline.clearCaches(),onChange:()=>notify('library-change',state())});
+  const library=createLibrary({store,resources,runWorker:workers.runWorker,onScan:()=>pipeline.clearCaches(),onChange:()=>notify('library-change',state())});
   const pipeline=createPipeline({userData,workers,resources,liveTheme:library.liveTheme,recorder,desktopCapturer,currentDevice});
   const projects=new Projects(store,pipeline.inspect,workers.runWorker);
   const previews=createPreview({pipeline,runWorker:workers.runWorker,projects,currentDevice,notify});

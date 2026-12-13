@@ -5,9 +5,9 @@ import { ColorWell, Slider, Toggle } from '../controls';
 import { Select } from '../Select';
 
 const names = { line:'分隔线', circle:'圆形', border:'边框', gradient:'渐变', png:'图片', xray:'X-ray 自选封面' };
-type Props = { themeId:string; layered:boolean; onInteract:(value:boolean)=>void; project:Project; update:(change:(p:Project)=>void,key?:string)=>void; onError:(error:Error)=>void };
+type Props = { features?:import('../types').SceneFeatures; themeId:string; layered:boolean; onInteract:(value:boolean)=>void; project:Project; update:(change:(p:Project)=>void,key?:string)=>void; onError:(error:Error)=>void };
 
-export function DecorationPanel({themeId,layered,onInteract,project,update,onError}:Props) {
+export function DecorationPanel({features,themeId,layered,onInteract,project,update,onError}:Props) {
   const [checking,setChecking] = useState(false);
   const automatic = project.decorations.find(layer=>layer.kind==='xray' && layer.auto);
   function lensControls(layer:Decoration) {
@@ -67,7 +67,7 @@ export function DecorationPanel({themeId,layered,onInteract,project,update,onErr
     setSelected(id);
   }
   return <>
-    {(layered || automatic) && <div className="inspector-section">
+    {((layered && (!features || features.unknown || features.xray.length>0)) || automatic) && <div className="inspector-section">
       <div className="section-title">X-ray 透视
         <button className="button secondary" disabled={checking} onClick={()=>void toggleXray()}>
           {checking?'识别中…':automatic?'关闭透视':'一键开启透视'}
@@ -76,6 +76,9 @@ export function DecorationPanel({themeId,layered,onInteract,project,update,onErr
       <p className="playback-hint">{automatic
         ? layered?'按住预览画面拖动，松开收起。背屏跟手效果取决于机型的触摸支持。':'自动透视需要切回图层模式。'
         :'自动读取原壁纸的 X-ray 隐藏图层。仅支持标准混合纹理。'}</p>
+      {!!features?.xray.length && <details className="feature-detail"><summary>检测到 {features.xray.length} 个 X-ray 引用</summary>
+        {features.xray.map((item,i)=><p key={i}>{item.name} · 图层 {item.id} → {item.texture}</p>)}
+        <p>仅使用当前可见图层上已启用且能读取的混合纹理。</p></details>}
       {automatic && lensControls(automatic)}
     </div>}
     <details className="inspector-section advanced"><summary><ChevronRight size={14}/>装饰图层</summary>

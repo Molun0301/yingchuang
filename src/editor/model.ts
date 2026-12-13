@@ -7,6 +7,7 @@ type ProjectModel = {
   KEYS: WidgetKey[];
   widget(key: WidgetKey, input?: Partial<Widget>): Widget;
   normalize(input: unknown): Project;
+  syncTextCycle(project:Project, schedule?:import('../types').TimeSchedule):void;
   applyTemplate(project: Project, template: Template): Project;
   templateLayout(project: Project): Template['layout'];
   glyphSignature(project: Project): string;

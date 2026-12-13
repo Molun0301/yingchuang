@@ -23,6 +23,9 @@ body.embed main{padding:14px 16px 10px;max-width:none}body.embed header,body.emb
  <header><div><div class="eyebrow">背 屏 / 运 镜 / 时 间</div><h1 id="title">背屏壁纸</h1><p class="subtitle">移动鼠标或拖动画面，模拟手机倾斜。点击画面重新居中。</p></div><span class="status">离线预览 · 手机效果待实机验证</span></header>
  <div class="preview"><div class="screen" id="screen"><canvas id="canvas"></canvas><div class="camera" id="camera"><div class="lens"></div><div class="lens"></div><small>摄像头避让示意</small></div></div></div>
  <div class="bar"><div class="buttons"><button id="reset">镜头居中</button><button id="auto" aria-pressed="false">自动演示</button><button id="mask" aria-pressed="false">显示避让示意</button></div><div class="readout" id="readout">正在读取原始图层…</div></div>
+ <div id="time-controls" hidden><div class="bar"><label for="minute">预览时刻 <output id="time-label"></output></label>
+ <input id="minute" style="flex:1;accent-color:#89d6e8" type="range" min="0" max="1439" step="1"/>
+ <button id="now">回到当前时间</button></div></div>
  <div class="details"><div><b id="clock-label">系统时钟</b><p id="clock-note">星期、日期与时间随本机时间更新。</p></div><div><b id="motion-label">分层感应镜头</b><p id="motion-note">拖动画面时，近景和远景按不同深度移动。</p></div><div><b>背屏构图</b><p>打开摄像头示意遮罩，检查组件和画面主体有没有被镜头挡住。</p></div></div>
  <p class="foot">电脑交互预览。手机导入、感应和实际开孔布局待实机检查。</p>
 </main>
@@ -42,6 +45,23 @@ const readout = document.getElementById('readout');
 const camera = document.getElementById('camera');
 const autoButton = document.getElementById('auto');
 const clock = scene.clock;
+let previewMinute = null;
+if (clock?.textCycle || scene.layers.some(layer => layer.time || layer.curve)) {
+  document.getElementById('time-controls').hidden = false;
+  const input = document.getElementById('minute'), label = document.getElementById('time-label');
+  const show = minute => {
+    input.value = minute;
+    label.textContent = String(Math.floor(minute/60)).padStart(2,'0') + ':' + String(minute%60).padStart(2,'0');
+  };
+  input.oninput = () => show(previewMinute = Number(input.value));
+  document.getElementById('now').onclick = () => { previewMinute = null; };
+  const updateTime = () => {
+    const now = new Date();
+    if (previewMinute === null) show(now.getHours()*60+now.getMinutes());
+  };
+  updateTime();
+  setInterval(updateTime,1000);
+}
 const animated = Boolean(scene.restored?.length);
 canvas.width = config['预览宽度'];
 canvas.height = config['预览高度'];
@@ -209,7 +229,8 @@ function drawClock(date, tiltX, tiltY) {
     positioned.push({ row, parts, rowX, rowY, key:row.key, x:rowX-w/2, y:rowY-h/2, w, h });
   }
   YingchuangWidgets.paintPlates(ctx, clock.plates || [], positioned, unit);
-  for (const {row,parts,rowX,rowY} of positioned) YingchuangWidgets.paintRow(ctx, images, row, parts, rowX, rowY, unit);
+  const day = YingchuangWidgets.isDay(clock.textCycle, date.getHours()*60+date.getMinutes());
+  for (const {row,parts,rowX,rowY} of positioned) YingchuangWidgets.paintRow(ctx, images, row, parts, rowX, rowY, unit, day);
 }
 
 // 随时段变化的图层：按当天分钟在关键点之间线性插值，与背屏上的透明度表达式一致。
@@ -270,7 +291,9 @@ function frame(time) {
   const smooth = 1 - Math.pow(1 - config['平滑系数'], elapsed / (1000 / config['帧率']));
   dx += (targetX - dx) * smooth;
   dy += (targetY - dy) * smooth;
-  renderScene(time - started, new Date(), dx, dy);
+  const date = new Date();
+  if (previewMinute !== null) date.setHours(Math.floor(previewMinute/60),previewMinute%60,0,0);
+  renderScene(time - started, date, dx, dy);
   readout.textContent = (animated ? '动效播放中' : scene.layers.length + ' 个图层') + '  /  X ' + dx.toFixed(2) + '  Y ' + dy.toFixed(2);
 }
 requestAnimationFrame(frame);

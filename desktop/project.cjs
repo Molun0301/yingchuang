@@ -77,6 +77,28 @@ function createProjectModel(definitions) {
     };
   }
 
+  function textCycle(input) {
+    const value=plainObject(input);
+    const color=(key,fallback)=>/^#[\da-f]{6}$/i.test(value[key]) ? value[key] : fallback;
+    const day=Math.round(bounded(value.day,420,0,1439)), night=Math.round(bounded(value.night,1140,0,1439));
+    return {enabled:value.enabled===true,linked:value.linked!==false,day,night:day===night?(day+720)%1440:night,
+      dayColor:color('dayColor','#000000'),nightColor:color('nightColor','#ffffff')};
+  }
+
+  function syncTextCycle(project,schedule) {
+    const cycle=project.textCycle;
+    if(!cycle?.linked || !schedule)return;
+    const at=key=>{
+      if(!schedule.keys)return schedule[key];
+      const raw=String(project.properties[schedule.keys[key]]??'').trim();
+      const match=raw.match(/^(\d{1,2}):([0-5]\d)$/);
+      const minute=match ? Number(match[1])*60+Number(match[2]) : raw ? Math.round(Number(raw)*60) : NaN;
+      return minute>=0 && minute<1440 ? minute : schedule[key];
+    };
+    const day=at('day'),night=at('night');
+    if(day!==night)Object.assign(cycle,{day,night});
+  }
+
   /** 补齐 v2 / v3 作品：数值限幅、未知组件丢弃、同一种组件只保留第一个 */
   function normalize(input = {}) {
     const framing = plainObject(input.framing), motion = plainObject(input.motion), seen = new Set();
@@ -86,7 +108,7 @@ function createProjectModel(definitions) {
       seen.add(item.key); widgets.push(widget(item.key, item));
     }
     return {
-      version: 3, grade: { ...defaults.grade, ...input.grade },
+      version: 3, textCycle:textCycle(input.textCycle), grade: { ...defaults.grade, ...input.grade },
       plateGroups: (input.plateGroups || []).map(group => ({ id: group.id,
         members: group.members.filter(key => seen.has(key)), plate: { ...defaults.art.plate, ...group.plate } })).filter(group => group.members.length),
       decorations: clone(input.decorations || []),
@@ -175,11 +197,11 @@ function createProjectModel(definitions) {
   /** 需要转换核心重新生成组件字形的字段；位置与对齐只在画布上移动，不在其中 */
   function glyphSignature(project) {
     const value = normalize(project);
-    return JSON.stringify([value.showWidgets, value.decorations, value.widgets.map(item => [item.key, item.size, item.font, item.color, item.art, item.clockDesign, item.graphic, item.language,
+    return JSON.stringify([value.showWidgets, value.textCycle, value.decorations, value.widgets.map(item => [item.key, item.size, item.font, item.color, item.art, item.clockDesign, item.graphic, item.language,
       item.label, item.text ?? null, item.hourFormat ?? null, item.seconds ?? null]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))]);
   }
 
-  return { KEYS, DEFAULT_EXPORT, DEFAULT_MOTION, DEFAULT_FRAMING, specOf, widget, exportSettings, normalize, create, migrate,
+  return { KEYS, DEFAULT_EXPORT, DEFAULT_MOTION, DEFAULT_FRAMING, specOf, widget, exportSettings, normalize, create, migrate, syncTextCycle,
     templateLayout, applyTemplate, migrateTemplate, builtinTemplates, glyphSignature };
 }
 

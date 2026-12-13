@@ -8,10 +8,10 @@ import { ResetButton, Slider, Toggle } from '../controls';
 import { Select } from '../Select';
 import { TemplateThumbnail } from '../TemplateThumbnail';
 
-type Props = { themeId:string; onInteract:(value:boolean)=>void; project: Project; update: (change: (project: Project) => void, key?: string) => void; templates: Template[];
+type Props = { features?:import('../types').SceneFeatures; themeId:string; onInteract:(value:boolean)=>void; project: Project; update: (change: (project: Project) => void, key?: string) => void; templates: Template[];
   lightPreview: boolean; onLightPreview: (on:boolean) => void; layered: boolean; onError: (error:Error)=>void; compare: (raw:boolean) => void; onPreviewTemplate: (template: Template | null) => void; onApplyTemplate: (template: Template) => void; onSaveTemplate: (name: string) => Promise<void> };
 
-export function FramingPanel({ themeId, onInteract, lightPreview, onLightPreview, project, update, templates, compare, onError, layered, onPreviewTemplate, onApplyTemplate, onSaveTemplate }: Props) {
+export function FramingPanel({ features, themeId, onInteract, lightPreview, onLightPreview, project, update, templates, compare, onError, layered, onPreviewTemplate, onApplyTemplate, onSaveTemplate }: Props) {
   const [naming, setNaming] = useState(false), [name, setName] = useState('');
   return <>
     <div className="inspector-section"><div className="section-title">取景<ResetButton label="重置取景" onClick={() => update(p => { p.framing.scale = 1.06; p.framing.x = .5; p.framing.y = .5; })}/></div>
@@ -20,7 +20,12 @@ export function FramingPanel({ themeId, onInteract, lightPreview, onLightPreview
         <label>垂直<input aria-label="垂直取景" type="number" min={0} max={100} value={Math.round(project.framing.y * 100)} onChange={e => update(p => { p.framing.y = Number(e.target.value) / 100; }, 'framing-y')}/></label></div>
       <Toggle label="水平翻转" checked={project.framing.flip} onChange={v => update(p => { p.framing.flip = v; })}/>
     </div>
-    <DecorationPanel themeId={themeId} layered={layered} onInteract={onInteract} project={project} update={update} onError={onError}/>
+    {!!features?.time.length && <details className="inspector-section feature-detail">
+      <summary>随时间变化 · 检测到 {features.time.length} 个图层</summary>
+      {features.time.map(item=><p key={item.id}>{item.name} · 图层 {item.id} · {item.reason}</p>)}
+      <p>在画面上方开启「随时间变化」后按时段导出。文字配色可在「组件」里单独设置。</p>
+    </details>}
+    <DecorationPanel features={features} themeId={themeId} layered={layered} onInteract={onInteract} project={project} update={update} onError={onError}/>
     <GradeControls layered={layered} grade={project.grade} onChange={(patch,key) => update(p => { Object.assign(p.grade, patch); },key)} compare={compare}/>
     <details className="inspector-section advanced" open><summary><ChevronRight size={14}/>感应与动效</summary>
       <Toggle label="低负载预览" checked={lightPreview} onChange={onLightPreview}/>

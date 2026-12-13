@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 
 from fontTools.ttLib import TTFont, TTLibError
 from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont
@@ -544,7 +545,37 @@ def entry_for(selected, key):
     return data, {**record, "选取规则": "跟随时间字体"}
 
 
+def day_asset(file):
+    return file.replace("assets/", "assets/day_", 1)
+
+
+def daytime(cycle, minute):
+    day, night = cycle["day"], cycle["night"]
+    return day <= minute < night if day < night else minute >= day or minute < night
+
+
 def build_clock(stage, config, selected, on_font=None):
+    # 昼夜分别栅格化，保持原字体、轮廓和阴影。保存样式仍取原色。
+    cycle = config.get("昼夜文字") if on_font is None else None
+    if not cycle:
+        return render_clock(stage, config, selected, on_font)
+    if not (0 <= cycle["day"] < 1440 and 0 <= cycle["night"] < 1440 and cycle["day"] != cycle["night"]):
+        raise ValueError("白天和夜晚的开始时间必须不同。")
+    clock = render_clock(stage, config, selected, ink=cycle["nightColor"])
+    clock["textCycle"] = cycle
+    with tempfile.TemporaryDirectory(dir=stage) as directory:
+        temp = Path(directory)
+        (temp/"assets").mkdir()
+        day = render_clock(temp, config, selected, ink=cycle["dayColor"])
+        fixed = {file for row in day["rows"] if "visual" in row for file in row["visual"]["assets"]}
+        for file in day["assets"]:
+            if file not in fixed:
+                (temp/file).replace(stage/day_asset(file))
+                clock["assets"].append(day_asset(file))
+    return clock
+
+
+def render_clock(stage, config, selected, on_font=None, ink=None):
     layout = config.get("时钟排版", {})
     week_language = layout.get("week", {}).get("language", "zh" if config["星期语言"] == "中文" else "en")
     words = WEEK_ZH if week_language == "zh" else WEEK_EN
@@ -581,6 +612,8 @@ def build_clock(stage, config, selected, on_font=None):
         color = ink_color(config, source, key) if key in CORE_KEYS or config.get("时钟颜色", {}).get(key) else time_color or ink_color(config, source, key)
         if key == "time":
             time_color = color
+        if ink and mode in ("text", "weather"):
+            color = ink
         if notice:
             warnings.append({"key": key, "message": notice})
         if font is None:
@@ -613,6 +646,8 @@ def build_clock(stage, config, selected, on_font=None):
         elif key == "time":
             fields = ["h1","h0",":","m1","m0"] + ([":","s1","s0"] if config["显示秒"] else [])
             design = custom.get("clockDesign", WIDGET_DATA["artDefaults"]["clockDesign"])
+            if ink:
+                design = {**design, **{part:{**design[part],"color":""} for part in ("hour","minute","second")}}
             if design == WIDGET_DATA["artDefaults"]["clockDesign"]:
                 row = number_row(stage, font, "time", fields, ":", color, style, art.get("spacing", 0))
             else:
@@ -766,8 +801,12 @@ def draw_clock(canvas, stage, clock, center_x, center_y, unit, samples=None):
         ImageDraw.Draw(image).rounded_rectangle((0, 0, x1-x0, y1-y0), radius=plate["radius"]*unit,
                                                fill=(*ImageColor.getrgb(plate["color"]), round(255*plate["opacity"])))
         canvas.alpha_composite(image, (x0, y0))
+    cycle = clock.get("textCycle")
+    day = cycle and daytime(cycle, values["h"]*60 + values["m"])
     for row, parts, cx, y, _ in positioned:
         for i, (file, x, w) in enumerate(parts):
+            if day and "visual" not in row:
+                file = day_asset(file)
             part = row["pieces"][i] if "pieces" in row else {}
             margin = 2 * part.get("pad", row.get("pad", 0))
             hands = row.get("visual", {}).get("hands", [])

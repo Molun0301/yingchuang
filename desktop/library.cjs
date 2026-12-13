@@ -125,14 +125,14 @@ function migrateThemeIds(data, themes) {
 
 function fullAvailable(theme) { return theme.available&&FULL_TYPES.has(theme.type); }
 
-function createLibrary({store,resources,onScan,onChange}) {
+function createLibrary({store,resources,runWorker,onScan,onChange}) {
   const {fileUrl,liveRoot}=resources;
   const watchers=new Map();
   let current={themes:[],roots:[]},scanned=false,closed=false,timer,scanning=Promise.resolve();
 
   function publicTheme(theme) {
     const {id,title,type,preview,author,workshopId,modified,available,reason,missingFile,preset,properties}=theme;
-    return {id,title,type,preview:fileUrl(preview),author,workshopId,modified,available,
+    return {id,title,type,preview:fileUrl(preview),author,workshopId,modified,available,features:theme.features,
       ...(reason?{reason}:{}),...(missingFile?{missingFile}:{}),...(preset?{preset}:{}),propertyCount:properties.filter(item=>!['text','group'].includes(item.type)).length};
   }
   function liveTheme(theme) {
@@ -170,6 +170,17 @@ function createLibrary({store,resources,onScan,onChange}) {
       let changed=migrateThemeIds(store.data,result.themes);
       const unique=new Map();
       for(const theme of result.themes)if(!unique.has(theme.id))unique.set(theme.id,theme);
+      // 一次批量读取工程描述。损坏的场景或不可用的转换进程不应阻塞壁纸库。
+      if(runWorker){
+        const scenes=[...unique.values()].filter(t=>t.available&&t.type==='scene');
+        if(scenes.length){
+          try{
+            const features=await runWorker({operation:'features',themes:scenes.map(({id,source,engineRoots})=>({id,source,engineRoots}))});
+            for(const theme of scenes)theme.features=features[theme.id];
+          }catch(error){if(!closed)console.warn('读取壁纸特效失败',error.message);}
+          if(closed)return;
+        }
+      }
       // v1 草稿存的是整张属性表，只在迁移后的首次有效扫描整理差异。
       for(const theme of unique.values()){
         const saved=store.data.projects[theme.id];

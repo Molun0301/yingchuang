@@ -104,9 +104,33 @@ export function WidgetsPanel({ palette, canSample, sampling, onPickColor, onExtr
       else p.plateGroups.push({id,members:[...selection],plate:{...plate,...patch}});
     }, 'plate-group');
   };
+  const cycle=project.textCycle, schedule=data.theme.features?.schedule;
+  function clockInput(key:'day'|'night') {
+    const value=cycle[key], label=key==='day'?'白天':'夜晚';
+    const field=key==='day'?'dayColor':'nightColor';
+    const formatted=String(Math.floor(value/60)).padStart(2,'0')+':'+String(value%60).padStart(2,'0');
+    return <div className="cycle-row">
+      <label>{label}<input type="time" aria-label={label+'开始时间'} value={formatted} onChange={e=>{
+        const raw=e.currentTarget.valueAsNumber;
+        if(!Number.isFinite(raw))return;
+        const minute=Math.floor(raw/60000);
+        if(minute===cycle[key==='day'?'night':'day'])return;
+        update(p=>{p.textCycle.linked=false;p.textCycle[key]=minute;},'cycle-'+key);
+      }}/></label>
+      <ColorWell label={label+'文字颜色'} value={cycle[field]} onChange={v=>update(p=>{p.textCycle[field]=v;},'cycle-'+field)}/>
+    </div>;
+  }
   const sourceNote = spec ? definitions.sources[spec.category as keyof typeof definitions.sources]?.note : undefined;
   return <>
     <div className="inspector-section"><Toggle label="显示组件" checked={project.showWidgets} onChange={v => void toggle(v)}/>
+      {project.showWidgets && <>
+        <Toggle label="文字随时间变色" checked={cycle.enabled} onChange={enabled=>update(p=>{p.textCycle.enabled=enabled;})}/>
+        {cycle.enabled && <div className="text-cycle">
+          {schedule && <Toggle label="跟随壁纸昼夜时段" checked={cycle.linked} onChange={linked=>update(p=>{p.textCycle.linked=linked;})}/>}
+          {clockInput('day')}{clockInput('night')}
+          <p className="playback-hint">按系统时间切换所有文字组件。拖动预览时间轴查看效果。{schedule && cycle.linked?'修改时间会改用自定义时段。':''}关闭变色可恢复原配色。</p>
+        </div>}
+      </>}
       <div className={`widget-list ${project.showWidgets ? '' : 'muted'}`}>
         {project.widgets.map(item => { const Icon = widgetIcons[item.key]; return <div key={item.key} className={`widget-row ${selection.includes(item.key) ? 'selected' : ''}`}>
           <button className="widget-row-main" onClick={event => onSelect(event.shiftKey ? (selection.includes(item.key) ? selection.filter(k => k !== item.key) : [...selection, item.key]) : [item.key])}><Icon size={15}/><span>{widgetSpec(item.key).name}</span></button>
@@ -170,7 +194,7 @@ export function WidgetsPanel({ palette, canSample, sampling, onPickColor, onExtr
       <Slider label={showText ? "字号" : "图形大小"} value={widget.size} min={10} max={180} onChange={v => change({ size: v }, 'widget-size')}/>
       {showText && (widget.key === 'time' || widget.key === 'date' || ('format' in spec && /\{(?!wx|air|lm|ld)/.test(spec.format!))) &&
         <Slider label="数字间距" min={0} max={30} value={widget.art.spacing} onChange={spacing => change({ art: { ...widget.art, spacing } }, 'spacing')}/>}
-      <div className="color-field"><span>颜色</span><div className="color-controls"><ColorWell label={`${spec.name}颜色`} value={widget.color || (core ? data.detail.sourceColors?.[widget.key] : timeColor || data.detail.sourceColors?.time) || '#ffffff'} onChange={value => change({ color: value }, 'widget-color')}/>
+      <div className="color-field"><span>{cycle.enabled && showText?'原配色':'颜色'}</span><div className="color-controls"><ColorWell label={`${spec.name}颜色`} value={widget.color || (core ? data.detail.sourceColors?.[widget.key] : timeColor || data.detail.sourceColors?.time) || '#ffffff'} onChange={value => change({ color: value }, 'widget-color')}/>
         <ResetButton label={core ? '使用壁纸原颜色' : '跟随时间颜色'} onClick={() => change({ color: '' })}/>
         <button className="icon-button" aria-label="吸管取色" title="点选壁纸上的颜色" disabled={!canSample || Boolean(sampling)} onClick={onPickColor}><Pipette size={15}/></button>
         <button className="icon-button" aria-label="提取配色" title="从当前壁纸画面提取配色" disabled={!canSample || Boolean(sampling)} onClick={onExtractPalette}><Palette size={15}/></button>

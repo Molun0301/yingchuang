@@ -84,7 +84,8 @@ export function Stage(props: Props) {
     return () => { document.removeEventListener('keydown', escape, true); document.removeEventListener('pointerdown', close); };
   }, [notesOpen]);
   const timed = mode === 'native' && props.timeVariation;
-  const now = new Date(), nowMinute = Math.floor((now.getHours() * 60 + now.getMinutes()) / 15) * 15;
+  const previewTime = timed || (project?.showWidgets && project.textCycle.enabled);
+  const now = new Date(), nowMinute = now.getHours() * 60 + now.getMinutes();
   const ready = liveView ? preview.liveReady || application : canvasReady;
   const warnings = preview.preview?.clock?.warnings || [];
   const noteCount = preview.notes.length + warnings.length;
@@ -98,7 +99,7 @@ export function Stage(props: Props) {
         {theme.type === 'scene' && mode === 'native' && <Glass className="segmented-control time-toggle" title="背屏按系统时间切换昼夜画面；导出时间和包体会增加">
           <div className="segment-track">
             {props.timeVariation && <span className="segment-indicator" style={{ width: '100%' }}/>}
-            <button type="button" role="switch" aria-checked={props.timeVariation} aria-label="随时间变化（实验）" className={props.timeVariation ? 'active' : ''} onClick={() => props.onTimeVariation(!props.timeVariation)}><Clock3 size={13}/><span>随时间变化</span><small>实验</small></button>
+            <button type="button" role="switch" aria-checked={props.timeVariation} aria-label="随时间变化（实验）" className={props.timeVariation ? 'active' : ''} onClick={() => props.onTimeVariation(!props.timeVariation)}><Clock3 size={13}/><span>随时间变化</span><small>{theme.features?.time.length?'已识别':'实验'}</small></button>
           </div>
         </Glass>}
       </div>
@@ -119,7 +120,7 @@ export function Stage(props: Props) {
         {mode === 'full' && application && <div className="live-frame live-poster" data-live-frame="" style={{ backgroundImage: `url("${theme.preview}")` }}/>}
         </div>
         {project && <PreviewCanvas lightPreview={props.lightPreview} sampling={Boolean(props.sampling)} gradeFilter={gradeFilter} preview={preview.preview} project={project} device={device} poster="" playing={props.playing} tilt={props.tilt} mask={props.mask}
-          selection={props.selection} onSelect={props.onSelect} onUpdate={props.onUpdate} minute={props.minute} layers={props.layers}
+          selection={props.selection} onSelect={props.onSelect} onUpdate={props.onUpdate} minute={previewTime ? props.minute : null} layers={props.layers}
           live={liveView ? { ready: preview.liveReady || application, layered: mode === 'native', motion: preview.liveInfo?.maxMotion ?? 1, parallax: (x, y) => live.current?.parallax(x, y) } : undefined}
           onError={message => { preview.setBusy(false); preview.setError(message); }}
           onReady={() => { setCanvasReady(true); preview.setBusy(false); preview.requestMotion(); }}/>}
@@ -133,7 +134,7 @@ export function Stage(props: Props) {
       <button className={`tool-button ${!props.tilt ? 'active' : ''}`} title="拖动画面取景、拖动组件排版，滚轮缩放" onClick={() => props.onTilt(false)}><Move size={15}/><span>移动</span></button>
       <button className={`tool-button ${props.tilt ? 'active' : ''}`} title={touch?'按住并拖动查看透视效果':'移动鼠标模拟倾斜手机'} onClick={() => props.onTilt(true)}><MousePointer2 size={15}/><span>{touch?'跟手预览':'倾斜预览'}</span></button>
       <button className={`tool-button ${props.mask ? 'active' : ''}`} title="显示镜头遮挡的位置" onClick={() => props.onMask(!props.mask)}><ScanEye size={15}/><span>镜头遮挡</span></button>
-      {timed && <><span className="tool-divider"/><label className="time-scrub" title="预览一天中不同时刻的画面"><Clock3 size={15}/><input type="range" aria-label="预览时刻" min={0} max={1425} step={15} value={props.minute ?? nowMinute} onChange={e => props.onMinute(Number(e.target.value))}/><span>{clockText(props.minute ?? nowMinute)}</span>{props.minute !== null && <button className="icon-button" aria-label="回到当前时间" title="回到当前时间" onClick={() => props.onMinute(null)}><RotateCcw size={12}/></button>}</label></>}
+      {previewTime && <><span className="tool-divider"/><label className="time-scrub" title="预览一天中不同时刻的画面"><Clock3 size={15}/><input type="range" aria-label="预览时刻" min={0} max={1439} step={1} value={props.minute ?? nowMinute} onChange={e => props.onMinute(Number(e.target.value))}/><span>{clockText(props.minute ?? nowMinute)}</span>{props.minute !== null && <button className="icon-button" aria-label="回到当前时间" title="回到当前时间" onClick={() => props.onMinute(null)}><RotateCcw size={12}/></button>}</label></>}
       {mode === 'full' && <button className={`tool-button ${audioUrl ? 'active' : ''}`} title="选择本地音乐，预览壁纸的音频响应" onClick={async () => { if (audioUrl) { setAudioUrl(''); return; } const file = await window.yingchuang.chooseFile('audio-preview'); if (file) setAudioUrl(file); }}><Music size={15}/><span>{audioUrl ? '停止试听' : '试听音乐'}</span></button>}
     </div><span className="tool-divider"/><span className="zoom-readout" title="滚轮缩放取景">{project ? Math.round(project.framing.scale * 100) : 100}%</span></Glass>
     <div className="stage-notes">

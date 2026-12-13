@@ -236,13 +236,14 @@ export function PreviewCanvas(props:Props) {
       if (preview.clock?.decorations) widgets.paintDecorations(ctx,glyphs.current,preview.clock.decorations,width,height,plateUnit,motion.current.x,
         tilt?touch.current:null,{left,top,scale,dx:motion.current.x*width*project.motion.amount,dy:motion.current.y*height*project.motion.amount*project.motion.vertical});
       if(preview.clock&&project.showWidgets){
+        const day=widgets.isDay(preview.clock.textCycle,minute);
         const values=widgets.values(moment,samples), drawings: (() => void)[] = [];
         for(const row of preview.clock.rows){
           const setting=project.widgets.find(item=>item.key===row.key);if(!setting||row.sourceVisible===false)continue;
           const parts=rowParts(row,values),unit=plateUnit*setting.size/row.size;
           let x=setting.x*width;const y=setting.y*height;
           if(setting.align==='left')x+=parts.w*unit/2;if(setting.align==='right')x-=parts.w*unit/2;
-          drawings.push(() => widgets.paintRow(ctx,glyphs.current,row,parts,x,y,unit));
+          drawings.push(() => widgets.paintRow(ctx,glyphs.current,row,parts,x,y,unit,day));
           const box={key:row.key,x:x-parts.w*unit/2,y:y-row.h*unit/2,w:parts.w*unit,h:row.h*unit};boxes.current.push(box);
         }
         widgets.paintPlates(ctx, [...project.plateGroups, ...project.widgets.map(item => ({members:[item.key], plate:item.art.plate}))], boxes.current, plateUnit);

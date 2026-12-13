@@ -827,3 +827,15 @@ kbd { font: 500 10px/1 ui-monospace, "SFMono-Regular", Menlo, monospace; color: 
 .preview-palette { display: flex; gap: 6px; }
 .preview-palette button { width: 24px; height: 24px; border-radius: 7px; border: 1px solid var(--line); cursor: pointer; }
 .playback-hint { margin: 4px 0 0; color: var(--text-2); font-size: 12px; line-height: 1.65; }
+
+.library-toolbar { flex-wrap: wrap; }
+.card-tags { flex-wrap: wrap; }
+.card-tags .card-type.feature-chip { white-space: nowrap; }
+.card-tags .card-type.feature-chip { color: #e0fff7; background: #105a50df; }
+.feature-detail { font-size: 12px; overflow-wrap: anywhere; }
+.feature-detail summary { cursor: pointer; }
+.feature-detail p { color: var(--text-2); line-height: 1.6; margin: 6px 0; }
+.text-cycle { padding: 4px 0 10px; }
+.cycle-row, .cycle-row label { display: flex; align-items: center; gap: 8px; }
+.cycle-row { justify-content: space-between; font-size: 12px; margin: 8px 0; }
+.cycle-row input[type=time] { width: 108px; padding: 5px; color: var(--text-1); border: 1px solid var(--line); background: transparent; border-radius: 7px; }
