@@ -5,6 +5,17 @@ import numpy as np
 from PIL import Image, ImageColor, ImageDraw, ImageOps
 
 
+def radial_mask(feather, size=512):
+    """以半径为单位的羽化范围，中心和外圈均平滑过渡到零斜率。"""
+    axis = (np.arange(size, dtype=np.float32) + .5) * (2 / size) - 1
+    distance = np.hypot(axis[:, None], axis[None, :])
+    t = np.clip((1 - distance) / feather, 0, 1)
+    alpha = np.rint(255 * t * t * (3 - 2 * t)).astype(np.uint8)
+    mask = Image.new("RGBA", (size, size), "white")
+    mask.putalpha(Image.fromarray(alpha))
+    return mask
+
+
 def decoration_assets(stage, specs, config, hidden=()):
     unit = min(config["预览宽度"]/976, config["预览高度"]/596)
     result = []
@@ -12,9 +23,12 @@ def decoration_assets(stage, specs, config, hidden=()):
         if spec["kind"] == "xray":
             size = (int(config["预览宽度"]), int(config["预览高度"]))
             path = f"assets/decoration_{index}.png"
-            item = {"x": .5, "y": .5, "width": size[0]/unit, "height": size[1]/unit,
+            mask = f"assets/xray_mask_{index}.png"
+            feather = max(.1, min(1., float(spec.get("feather", .7))))
+            radial_mask(feather).save(stage/mask)
+            item = {"mask": mask, "x": .5, "y": .5, "width": size[0]/unit, "height": size[1]/unit,
                     "touch": bool(spec.get("auto") or spec.get("touch")), "opacity": spec["opacity"],
-                    "band": max(.05, min(.9, float(spec.get("band", .32))))}
+                    "band": max(.05, min(.9, float(spec.get("band", .42))))}
             if spec.get("auto"):
                 for slot, (image, placement) in enumerate(hidden):
                     asset = f"assets/xray_{index}_{slot}.png"

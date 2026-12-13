@@ -118,6 +118,43 @@
     }
   }
 
+  // 每个预览画布复用一张透明缓冲，蒙版只影响当前图层。
+  const maskBuffers = new WeakMap();
+  function paintXray(ctx, image, mask, item, width, height, tilt, touch, frame) {
+    const layer = item.placement;
+    if (layer && (!touch || !frame || !mask)) return;
+    if (!layer && ((item.touch && !touch) || !mask)) {
+      ctx.drawImage(image,0,0,width,height);
+      return;
+    }
+    const size = Math.min(height,width*item.band);
+    const x = item.touch ? touch.x*width-size/2 : (width-size)*(1+Math.max(-1,Math.min(1,tilt)))/2;
+    const y = item.touch ? touch.y*height-size/2 : (height-size)/2;
+    let buffer = maskBuffers.get(ctx);
+    if (!buffer) {
+      buffer = ctx.canvas.ownerDocument.createElement('canvas');
+      maskBuffers.set(ctx,buffer);
+    }
+    if (buffer.width !== width) buffer.width = width;
+    if (buffer.height !== height) buffer.height = height;
+    const surface = buffer.getContext('2d');
+    surface.clearRect(0,0,width,height);
+    surface.save();
+    if (layer) {
+      const w = layer.w*frame.scale, h = layer.h*frame.scale;
+      surface.save();
+      surface.translate(frame.left+layer.x*frame.scale+layer.motion*frame.dx,
+                        frame.top+layer.y*frame.scale+layer.motion*frame.dy);
+      surface.rotate(layer.rotation*Math.PI/180);
+      surface.drawImage(image,-w/2,-h/2,w,h);
+      surface.restore();
+    } else surface.drawImage(image,0,0,width,height);
+    surface.globalCompositeOperation = layer ? 'destination-in' : 'destination-out';
+    surface.drawImage(mask,x,y,size,size);
+    surface.restore();
+    ctx.drawImage(buffer,0,0);
+  }
+
   function paintDecorations(ctx, images, decorations, width, height, unit, tilt = 0, touch = null, frame = null) {
     for (const item of decorations) {
       const image = images.get(item.asset);
@@ -125,35 +162,8 @@
       const w = item.width*unit, h = item.height*unit;
       ctx.save();
       ctx.globalAlpha = item.opacity;
-      if (item.touch) {
-        const gap = touch ? Math.min(height,width*item.band) : 0;
-        const x = Math.max(0,Math.min(width-gap,(touch?.x ?? 0)*width-gap/2));
-        const y = Math.max(0,Math.min(height-gap,(touch?.y ?? 0)*height-gap/2));
-        const layer = item.placement;
-        if (layer && frame && touch) {
-          ctx.beginPath();
-          ctx.rect(x,y,gap,gap);
-          ctx.clip();
-          const w = layer.w*frame.scale, h = layer.h*frame.scale;
-          ctx.translate(frame.left+layer.x*frame.scale+layer.motion*frame.dx,
-                        frame.top+layer.y*frame.scale+layer.motion*frame.dy);
-          ctx.rotate(layer.rotation*Math.PI/180);
-          ctx.drawImage(image,-w/2,-h/2,w,h);
-        } else if (!layer) {
-          ctx.beginPath();
-          ctx.rect(0,0,width,height);
-          ctx.rect(x,y,gap,gap);
-          ctx.clip('evenodd');
-          ctx.drawImage(image,0,0,width,height);
-        }
-      } else if (item.band) {
-        const gap = width * item.band;
-        const left = (width - gap) * (1 + Math.max(-1, Math.min(1, tilt))) / 2;
-        ctx.beginPath();
-        ctx.rect(0, 0, left, height);
-        ctx.rect(left + gap, 0, Math.max(0, width - left - gap), height);
-        ctx.clip();
-        ctx.drawImage(image, 0, 0, width, height);
+      if (item.band) {
+        paintXray(ctx,image,images.get(item.mask),item,width,height,tilt,touch,frame);
       } else ctx.drawImage(image,item.x*width-w/2,item.y*height-h/2,w,h);
       ctx.restore();
     }

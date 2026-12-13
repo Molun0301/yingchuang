@@ -574,20 +574,19 @@ def test_xray_package_matches_cover_and_tilt_without_widgets(tmp_path):
             assert preview.getpixel((10,240))[0] > 240
             assert preview.getpixel((400,240))[2] > 240
             assert preview.getpixel((790,240))[0] > 240
-        groups = root.findall("Group[@clip='true']")
-        assert len(groups) == 2
+            assert preview.getpixel((490,330))[0] > 240  # 原方窗内的对角点应在圆外
+            assert 90 < preview.getpixel((478,240))[0] < 165
+        group, = root.findall("Group[@layered='true']")
+        image,mask = group.findall("Image")
+        assert image.get("src") in archive.namelist()
+        assert mask.get("src") in archive.namelist()
+        assert mask.get("xfermode") == "dst_out"
         for tilt in (-1,0,1):
-            variables = {"view_width":800,"move_x":tilt}
-            left,right = groups
-            edge = evaluate(left.get("w"),variables)
-            start = evaluate(right.get("x"),variables)
-            assert edge == pytest.approx(280*(1+tilt))
-            assert start-edge == pytest.approx(240)
-            assert start+evaluate(right.get("w"),variables) == pytest.approx(800)
-            for group in groups:
-                image = group.find("Image")
-                assert image.get("src") in archive.namelist()
-                assert evaluate(image.get("x"),variables)+evaluate(group.get("x"),variables) == 0
+            variables = {"view_width":800,"view_height":480,"move_x":tilt}
+            assert evaluate(mask.get("x"),variables) == pytest.approx(280*(1+tilt))
+            assert evaluate(mask.get("y"),variables) == 120
+            assert evaluate(mask.get("w"),variables) == evaluate(mask.get("h"),variables) == 240
+            assert image.get("x") == "0"
 
 
 def test_tap_pauses_then_plays_and_resets_on_resume():
@@ -656,7 +655,16 @@ def test_auto_xray_uses_blend_texture_without_picker(tmp_path, packed):
         crop, = tree.findall("Group[@clip='true']")
         image = crop.find("Image")
         assert image.get("src") in archive.namelist()
-        for x,y,left,top in [(0,0,0,0),(450,250,330,130),(790,475,560,240)]:
+        assert crop.get("layered") == "true"
+        mask = crop.find("Image[@xfermode='dst_in']")
+        assert mask.get("src") in clock["assets"]
+        with Image.open(BytesIO(archive.read(mask.get("src")))) as bitmap:
+            alpha = bitmap.getchannel("A")
+            assert alpha.getpixel((256,256)) == 255
+            assert alpha.getpixel((448,448)) == 0
+            assert 117 < alpha.getpixel((422,256)) < 137
+            assert alpha.getpixel((422,256)) == alpha.getpixel((256,422))
+        for x,y,left,top in [(0,0,-120,-120),(450,250,330,130),(790,475,670,355)]:
             v = dict(view_width=800,view_height=480,touch_x=x,touch_y=y,yc_down=1,
                      scene_left=0,scene_top=0,scene_scale=1,move_x=0,move_y=0)
             assert evaluate(crop.get("visibility"),v)
@@ -698,8 +706,18 @@ def test_xray_drag_never_toggles_video(tmp_path,action):
     v["yc_dragged"] = evaluate(watch.find("Trigger/VariableCommand").get("expression"),v)
     v["touch_y"] = 200
     assert not evaluate(up.get("condition"),v)
-    crops = tree.findall("Group[@clip='true']")
-    assert len(crops) == 4
+    mask = tree.find("Group[@layered='true']/Image[@xfermode='dst_out']")
+    assert evaluate(mask.get("x"),v) == 400
+    assert evaluate(mask.get("y"),v) == 100
     for down in (0,1):
-        v["yc_down"] = down
-        assert sum(evaluate(g.get("w"),v)*evaluate(g.get("h"),v) for g in crops) == 800*480-down*200**2
+        assert evaluate(mask.get("visibility"),dict(v,yc_down=down)) == down
+
+
+def test_xray_feather_adjusts_falloff_without_moving_center():
+    from 装饰图层 import radial_mask
+    for feather in (.1,.7,1.):
+        alpha = radial_mask(feather, 501).getchannel("A")
+        row = [alpha.getpixel((x,250)) for x in range(250,501)]
+        assert row[0] == 255 and row[-1] == 0
+        assert row == sorted(row,reverse=True)
+        assert row[125] == pytest.approx({.1:255,.7:205,1.:128}[feather],abs=2)

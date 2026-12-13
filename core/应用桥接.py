@@ -821,7 +821,7 @@ def prepare_clock(request,config):
         if theme["type"] != "scene" or request.get("recording") or project.get("export", {}).get("mode") == "record":
             raise converter.ConversionError("自动 X-ray 需要使用场景壁纸的图层模式。")
         scene_key = graphic_key(theme, project, generated=(Path(request["cacheRoot"]).resolve(), Path(request["scratchRoot"]).resolve()))
-    key = digest({"version":CACHE_VERSION,"scene":scene_key,"showWidgets":show_widgets,"font":{k:sha256(x[0]).hexdigest() if x[0] else None for k,x in selected.items()},
+    key = digest({"version":CACHE_VERSION,"xrayMask":1,"scene":scene_key,"showWidgets":show_widgets,"font":{k:sha256(x[0]).hexdigest() if x[0] else None for k,x in selected.items()},
                   "sources":[x[1] for x in selected.values()],"config":{k:v for k,v in config.items() if k!="组件示例"}})
     root = Path(request["cacheRoot"])/"clocks"/key
     file = root/"字形.json"
@@ -835,7 +835,8 @@ def prepare_clock(request,config):
             from 装饰图层 import decoration_assets
             clock["decorations"] = decoration_assets(stage, decorations, config,
                                                     xray_layers(theme, project, config) if automatic else [])
-            clock["assets"].extend(item["asset"] for item in clock["decorations"])
+            clock["assets"].extend(dict.fromkeys(item[key] for item in clock["decorations"]
+                                                for key in ("asset", "mask") if key in item))
         atomic_json(stage/"字形.json",clock)
         commit_cache(stage,root,"字形.json")
     return root,clock

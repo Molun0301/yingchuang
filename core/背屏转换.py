@@ -692,42 +692,36 @@ def add_graphic(line, row):
 
 
 def add_xray(root, item, config):
-    # 窗口跟手，图像保持在原场景坐标。手选封面则裁出窗口以外的四块。
+    # 只在独立合成层内混合，避免擦除下方壁纸。触点在边缘时让圆心跟手，超出部分自然裁切。
+    diameter = f"min(#view_width*{number(item['band'])},#view_height)"
     opacity = round(item["opacity"] * 255)
-    def crop(x, y, w, h):
-        group = element(root, "Group", x=x, y=y, w=w, h=h, clip="true",
-                        visibility=f"gt({w},0)*gt({h},0)")
-        layer = item.get("placement")
-        if layer:
-            dx = number(config["感应幅度"] * layer["motion"])
-            dy = number(config["感应幅度"] * layer["motion"] * config["纵向感应比例"])
-            cx = f"#scene_left+({number(layer['x'])})*#scene_scale+#move_x*#view_width*{dx}"
-            cy = f"#scene_top+({number(layer['y'])})*#scene_scale+#move_y*#view_height*{dy}"
-            iw, ih = (f"{number(layer[key])}*#scene_scale" for key in ("w", "h"))
-            element(group, "Image", src=item["asset"], x=f"{cx}-({x})", y=f"{cy}-({y})",
-                    w=iw, h=ih, align="center", alignV="center", rotation=number(layer["rotation"]),
-                    pivotX=f"{iw}/2", pivotY=f"{ih}/2", alpha=opacity, antiAlias="true")
-        else:
-            element(group, "Image", src=item["asset"], x=f"0-({x})", y=f"0-({y})",
-                    w="#view_width", h="#view_height", alpha=opacity, antiAlias="true")
-
-    if not item.get("touch"):
-        span = f"#view_width*{number((1-item['band'])/2)}"
-        left, right = f"({span})*(1+#move_x)", f"({span})*(1-#move_x)"
-        crop("0", "0", left, "#view_height")
-        crop(f"#view_width-({right})", "0", right, "#view_height")
-        return
-    gap = f"min(#view_width*{number(item['band'])},#view_height)*#yc_down"
-    left = f"max(0,min(#view_width-({gap}),#touch_x-({gap})/2))"
-    top = f"max(0,min(#view_height-({gap}),#touch_y-({gap})/2))"
-    if item.get("placement"):
-        crop(left, top, gap, gap)
+    layer = item.get("placement")
+    if layer:
+        left = f"#touch_x-({diameter})/2"
+        top = f"#touch_y-({diameter})/2"
+        group = element(root, "Group", x=left, y=top, w=diameter, h=diameter,
+                        clip="true", layered="true", visibility="#yc_down")
+        dx = number(config["感应幅度"] * layer["motion"])
+        dy = number(config["感应幅度"] * layer["motion"] * config["纵向感应比例"])
+        cx = f"#scene_left+({number(layer['x'])})*#scene_scale+#move_x*#view_width*{dx}"
+        cy = f"#scene_top+({number(layer['y'])})*#scene_scale+#move_y*#view_height*{dy}"
+        iw, ih = (f"{number(layer[key])}*#scene_scale" for key in ("w", "h"))
+        element(group, "Image", src=item["asset"], x=f"{cx}-({left})", y=f"{cy}-({top})",
+                w=iw, h=ih, align="center", alignV="center", rotation=number(layer["rotation"]),
+                pivotX=f"{iw}/2", pivotY=f"{ih}/2", alpha=opacity, antiAlias="true")
+        element(group, "Image", src=item["mask"], x="0", y="0", w=diameter, h=diameter,
+                xfermode="dst_in", antiAlias="true")
     else:
-        right, bottom = f"{left}+({gap})", f"{top}+({gap})"
-        crop("0", "0", left, "#view_height")
-        crop(right, "0", f"#view_width-({right})", "#view_height")
-        crop(left, "0", gap, top)
-        crop(left, bottom, gap, f"#view_height-({bottom})")
+        # 自选封面用同一张蒙版挖孔，保留下面的视频和动态壁纸。
+        group = element(root, "Group", x="0", y="0", w="#view_width", h="#view_height", layered="true")
+        element(group, "Image", src=item["asset"], x="0", y="0", w="#view_width", h="#view_height",
+                alpha=opacity, antiAlias="true")
+        if item.get("touch"):
+            x, y = f"#touch_x-({diameter})/2", f"#touch_y-({diameter})/2"
+        else:
+            x, y = f"(#view_width-({diameter}))*(1+#move_x)/2", f"(#view_height-({diameter}))/2"
+        element(group, "Image", src=item["mask"], x=x, y=y, w=diameter, h=diameter,
+                xfermode="dst_out", antiAlias="true", visibility="#yc_down" if item.get("touch") else "true")
 
 
 def add_clock(root, layout, config):

@@ -735,8 +735,13 @@ def draw_clock(canvas, stage, clock, center_x, center_y, unit, samples=None):
             image = source.convert("RGBA").resize((w,h), Image.Resampling.LANCZOS)
         image.putalpha(image.getchannel("A").point(lambda alpha:round(alpha*item["opacity"])))
         if item.get("band") and not item.get("touch"):
-            left = round(w*(1-item["band"])/2)
-            image.paste((0,0,0,0), (left,0,w-left,h))
+            diameter = max(1, round(min(w*item["band"], h)))
+            with Image.open(stage/item["mask"]) as mask:
+                alpha = mask.getchannel("A").resize((diameter, diameter), Image.Resampling.BILINEAR)
+            # 只减小不透明度，保留原 RGB，防止混合两次造成暗边。
+            cover_alpha = image.getchannel("A")
+            cover_alpha.paste(0, ((w-diameter)//2, (h-diameter)//2), alpha)
+            image.putalpha(cover_alpha)
         canvas.alpha_composite(image,(round(item["x"]*canvas.width-w/2),round(item["y"]*canvas.height-h/2)))
     positioned = []
     for row in clock["rows"]:

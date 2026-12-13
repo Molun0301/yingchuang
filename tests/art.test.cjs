@@ -39,30 +39,31 @@ test('旧作品保持自动周期与循环播放，视频轻触动作和手动�
   assert.equal(model.exportSettings({videoTap:'bad'}).videoTap, 'none');
 });
 
-test('倾斜预览只移动透视窗口，保持覆盖图对齐并恢复画布', () => {
+function maskFixture() {
+  const calls = [], centers = [], images = new Map([['picture','image'],['shape','mask']]);
+  const surface = {clearRect(){},save(){},restore(){},rotate(){},translate(...args){centers.push(args);},
+    drawImage(name,...args){if(name==='mask')calls.push([this.globalCompositeOperation,...args]);}};
+  const buffer = {getContext:()=>surface};
+  const ctx = {canvas:{ownerDocument:{createElement:()=>buffer}},save(){},restore(){},drawImage(){}};
+  const item = {asset:'picture',mask:'shape',opacity:1,band:.25};
+  return {ctx,images,calls,centers,item};
+}
+
+test('倾斜移动圆形蒙版并挖空封面，覆盖图保持对齐', () => {
   const {paintDecorations} = require('../core/组件绘制.cjs');
-  const image = {}, images = new Map([['cover',image]]);
-  for (const tilt of [-1,0,1]) {
-    const rects = [], calls = [];
-    const ctx = {save(){}, beginPath(){}, rect(...args){ rects.push(args); },
-      clip(){ calls.push('clip'); }, drawImage(...args){ calls.push(args); }, restore(){ calls.push('restore'); }};
-    paintDecorations(ctx, images, [{asset:'cover',opacity:1,band:.3}], 800, 480, 1, tilt);
-    const left = (1+tilt)*280;
-    assert.deepEqual(rects, [[0,0,left,480],[left+240,0,560-left,480]]);
-    assert.deepEqual(calls, ['clip',[image,0,0,800,480],'restore']);
-  }
+  const {ctx,images,calls,item} = maskFixture();
+  for(const tilt of [-1,0,1]) paintDecorations(ctx,images,[item],800,480,1,tilt);
+  assert.deepEqual(calls,[0,300,600].map(x=>['destination-out',x,140,200,200]));
 });
 
-test('跟手透视只在按住时绘制，裁剪跟随两轴且隐藏图保持场景位置', () => {
+test('跟手透视仅在按住时显示，圆心贴边时不偏移，场景位置保持不变', () => {
   const {paintDecorations} = require('../core/组件绘制.cjs');
-  const images = new Map([['hidden',{}]]);
-  const item = {asset:'hidden',opacity:1,touch:true,band:.25,placement:{x:400,y:240,w:800,h:480,motion:1,rotation:0}};
-  const rects = [], centers = [];
-  const ctx = {save(){},restore(){},beginPath(){},clip(){},rotate(){},drawImage(){},
-    rect(...v){rects.push(v);},translate(...v){centers.push(v);}};
+  const {ctx,images,calls,centers,item} = maskFixture();
+  item.touch = true;
+  item.placement = {x:400,y:240,w:800,h:480,motion:1,rotation:0};
   for (const point of [null,{x:.5,y:.5},{x:.99,y:0},null]) {
     paintDecorations(ctx,images,[item],800,480,1,0,point,{left:0,top:0,scale:1,dx:5,dy:-6});
   }
-  assert.deepEqual(rects,[[300,140,200,200],[600,0,200,200]]);
+  assert.deepEqual(calls,[['destination-in',300,140,200,200],['destination-in',692,-100,200,200]]);
   assert.deepEqual(centers,[[405,234],[405,234]]);
 });

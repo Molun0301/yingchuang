@@ -15,7 +15,7 @@ export type GraphicStyle = { mode: 'text' | 'battery' | 'bar' | 'ring' | 'weathe
 export type PlateGroup = { id: string; members: WidgetKey[]; plate: PlateStyle };
 export type ColorGrade = { brightness: number; contrast: number; saturation: number; warmth: number;
   preset: 'none' | 'mono' | 'film' | 'cool'; strength: number };
-export type Decoration = { id: string; kind: 'line' | 'circle' | 'border' | 'gradient' | 'png' | 'xray'; band?: number; touch?: boolean; auto?: boolean; x: number; y: number;
+export type Decoration = { id: string; kind: 'line' | 'circle' | 'border' | 'gradient' | 'png' | 'xray'; band?: number; feather?: number; touch?: boolean; auto?: boolean; x: number; y: number;
   width: number; height: number; color: string; endColor: string; opacity: number; thickness: number; angle: number; file?: string };
 export type SavedStyle = { id: string; name: string; font: string; color: string; art: WidgetArt;
   clockColors?: Record<'hour'|'minute'|'second',string> };
@@ -65,7 +65,7 @@ export type SceneLayer = { id: string | number; name?: string; asset: string; vi
 export type ClockRow = { fontFace?: FontFaceInfo; key: RowKey; size: number; w: number; h: number; y: number; language?: 'zh' | 'en'; nx?: number; ny?: number; visible?: boolean; sourceVisible?: boolean; align?: string;
   kind?: string; weekdays?: string[]; digits?: string[]; pieces?: { x: number; w: number; digit?: string; asset?: string }[]; hourFormat?: string;
   segments?: Record<string, unknown>[]; digitW?: number; dot?: { asset: string; w: number }; minus?: { asset: string; w: number }; pad?: number };
-export type Clock = { decorations?: (Pick<Decoration, "touch"|"band"|"width"|"height"|"x"|"y"|"opacity"> & {asset:string})[]; rows: ClockRow[]; assets: string[]; height: number; half_width: number; margin: number; fonts: Record<string, Record<string, unknown>>; warnings?: { key: RowKey; message: string }[] };
+export type Clock = { decorations?: (Pick<Decoration, "touch"|"band"|"width"|"height"|"x"|"y"|"opacity"> & {asset:string;mask?:string})[]; rows: ClockRow[]; assets: string[]; height: number; half_width: number; margin: number; fonts: Record<string, Record<string, unknown>>; warnings?: { key: RowKey; message: string }[] };
 export type Preview = { width: number; height: number; title: string; layers: SceneLayer[]; restored: string[]; notes: string[];
   assetRoot: string; clockRoot: string; clock: Clock | null; config: Record<string, unknown>; videoSpeed?: number; progressive?: boolean; clockError?: string; background?: string;
   details?: Record<string, unknown> };
