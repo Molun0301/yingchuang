@@ -47,7 +47,7 @@ type Props = {
   /** 图层页固定了显示的时段图层：会挡住按时间切换的画面 */
   pinned?: { count: number; property: string; onRelease: () => void };
   preview: ReturnType<typeof usePreview>;
-  playing: boolean; onPlaying: (playing: boolean) => void; tilt: boolean; onTilt: (tilt: boolean) => void; mask: boolean; onMask: (mask: boolean) => void;
+  lightPreview: boolean; playing: boolean; onPlaying: (playing: boolean) => void; tilt: boolean; onTilt: (tilt: boolean) => void; mask: boolean; onMask: (mask: boolean) => void;
   minute: number | null; onMinute: (minute: number | null) => void;
   selection: WidgetKey[]; onSelect: (keys: WidgetKey[]) => void; onUpdate: (change: (project: Project) => void, key: string) => void;
   layers?: { items: SourceLayer[]; selected: string; onPick: (id: string) => void };
@@ -112,12 +112,12 @@ export function Stage(props: Props) {
         <div style={{position:'absolute', inset:0, filter:liveView && !application ? undefined : gradeFilter}}>
         <div className={`screen-poster ${ready ? 'hidden' : ''}`} style={{ backgroundImage: `url("${theme.preview}")` }}/>
         {liveView && data && project && !application && <LiveStage ref={live} grade={matrix} renderer={data.live.renderer} playing={props.playing} minute={timed ? props.minute : null}
-          load={preview.patch && dpr ? { theme: data.live.theme, properties: project.properties, patch: preview.patch, playing: props.playing, dpr } : null}
+          load={preview.patch && dpr ? { theme: data.live.theme, properties: project.properties, patch: preview.patch, playing: props.playing, dpr: props.lightPreview ? dpr / 2 : dpr } : null}
           onReady={(info, ms) => { preview.setLiveReady(true); preview.setLiveInfo(info); preview.setBusy(false); setLoadMs(ms); }} onError={message => { preview.setBusy(false); preview.setError(message); }}
           onDiagnostic={preview.addDiagnostic}/>}
         {mode === 'full' && application && <div className="live-frame live-poster" data-live-frame="" style={{ backgroundImage: `url("${theme.preview}")` }}/>}
         </div>
-        {project && <PreviewCanvas sampling={Boolean(props.sampling)} gradeFilter={gradeFilter} preview={preview.preview} project={project} device={device} poster="" playing={props.playing} tilt={props.tilt} mask={props.mask}
+        {project && <PreviewCanvas lightPreview={props.lightPreview} sampling={Boolean(props.sampling)} gradeFilter={gradeFilter} preview={preview.preview} project={project} device={device} poster="" playing={props.playing} tilt={props.tilt} mask={props.mask}
           selection={props.selection} onSelect={props.onSelect} onUpdate={props.onUpdate} minute={props.minute} layers={props.layers}
           live={liveView ? { ready: preview.liveReady || application, layered: mode === 'native', motion: preview.liveInfo?.maxMotion ?? 1, parallax: (x, y) => live.current?.parallax(x, y) } : undefined}
           onError={message => { preview.setBusy(false); preview.setError(message); }}

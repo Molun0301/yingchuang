@@ -826,3 +826,4 @@ kbd { font: 500 10px/1 ui-monospace, "SFMono-Regular", Menlo, monospace; color: 
 .sampling-color .wallpaper-canvas { cursor: crosshair; }
 .preview-palette { display: flex; gap: 6px; }
 .preview-palette button { width: 24px; height: 24px; border-radius: 7px; border: 1px solid var(--line); cursor: pointer; }
+.playback-hint { margin: 4px 0 0; color: var(--text-2); font-size: 12px; line-height: 1.65; }

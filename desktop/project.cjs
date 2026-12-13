@@ -8,7 +8,7 @@ const QUALITIES = ['compact', 'standard', 'high'];
 const DEFAULT_FRAMING = { scale: 1.06, x: 0.5, y: 0.5, flip: false };
 const DEFAULT_MOTION = { amount: 0.02, sensitivity: 4, smoothing: 0.16, vertical: 0.3, fps: 30 };
 // mode：layers 图层模式、record 录制模式；duration、fps、loop、fade 只用于录制模式。
-const DEFAULT_EXPORT = { mode: 'layers', quality: 'standard', timeVariation: false, duration: 10, fps: 30, loop: true, fade: 0.6 };
+const DEFAULT_EXPORT = { mode: 'layers', quality: 'standard', timeVariation: false, layerPeriod: 0, videoLoop: true, videoTap: 'none', duration: 10, fps: 30, loop: true, fade: 0.6 };
 
 const finite = (value, fallback) => Number.isFinite(Number(value)) ? Number(value) : fallback;
 const bounded = (value, fallback, min, max) => Math.max(min, Math.min(max, finite(value, fallback)));
@@ -67,6 +67,9 @@ function createProjectModel(definitions) {
       mode: value.mode === 'record' ? 'record' : 'layers',
       quality: pick(value.quality, QUALITIES, 'standard'),
       timeVariation: value.timeVariation === true,
+      layerPeriod: finite(value.layerPeriod, 0) > 0 ? bounded(value.layerPeriod, 4, .5, 12) : 0,
+      videoLoop: value.videoLoop !== false,
+      videoTap: pick(value.videoTap, ['none','mute','pause'], 'none'),
       duration: bounded(value.duration, 10, 2, 30),
       fps: [24, 30, 60].includes(Number(value.fps)) ? Number(value.fps) : 30,
       loop: value.loop !== false,

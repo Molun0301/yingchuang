@@ -8,7 +8,7 @@ const rowParts: (row:ClockRow, values:Record<string,number>)=>{w:number;parts:{f
 const samples=Object.fromEntries(Object.entries(definitions.fields).filter(([,field])=>'sample' in field).map(([key,field])=>[key,(field as {sample:number}).sample]));
 
 /** live 存在时画面来自实时渲染页：画布透明，只绘制组件与辅助线，并把取景位置同步给下方的渲染层 */
-type Props = { sampling: boolean; gradeFilter?: string; preview: Preview|null; project: Project; device: Device; poster: string; playing: boolean; tilt: boolean; mask: boolean;
+type Props = { lightPreview: boolean; sampling: boolean; gradeFilter?: string; preview: Preview|null; project: Project; device: Device; poster: string; playing: boolean; tilt: boolean; mask: boolean;
   /** 选中的组件，可多选（Shift 点选） */
   selection: WidgetKey[]; onSelect:(keys:WidgetKey[])=>void;
   /** 取景与组件位置的修改；key 相同的连续修改合成一步撤销 */
@@ -113,17 +113,24 @@ export function PreviewCanvas(props:Props) {
   const maskCache=useRef<{id:string;image:HTMLCanvasElement}|null>(null);
   const videoKey=JSON.stringify(props.preview?.layers.filter(l=>l.videoSource).map(l=>[l.id,l.videoSource]));
   const speed=Number(props.project.properties.__videoSpeed??1);
+  const videoLoop=props.project.export.videoLoop;
   useEffect(()=>{
     const elements=new Map<string|number,HTMLVideoElement>();
     for(const layer of props.preview?.layers||[]){
       if(!layer.videoSource)continue;
-      const element=document.createElement('video');element.muted=true;element.loop=true;element.preload='auto';element.src=layer.videoSource;
+      const element=document.createElement('video');element.muted=true;element.loop=current.current.project.export.videoLoop;element.preload='auto';element.src=layer.videoSource;
       element.playbackRate=Number(current.current.project.properties.__videoSpeed??1)/(current.current.preview?.videoSpeed||1);
       if(current.current.playing)void element.play().catch(()=>{});elements.set(layer.id,element);
     }
     videos.current=elements;
     return()=>{for(const element of elements.values()){element.pause();element.removeAttribute('src');element.load();}elements.clear();};
   },[videoKey]);
+  useEffect(()=>{
+    for(const element of videos.current.values()){
+      element.loop=videoLoop;
+      if(videoLoop && element.ended && current.current.playing) void element.play().catch(()=>{});
+    }
+  },[videoLoop]);
   useEffect(()=>{for(const element of videos.current.values()){element.playbackRate=speed/(props.preview?.videoSpeed||1);if(props.playing)void element.play().catch(()=>{});else element.pause();}},[props.playing,speed,props.preview?.videoSpeed]);
   useEffect(()=>{
     let cancelled=false;setReady(false);
@@ -168,7 +175,8 @@ export function PreviewCanvas(props:Props) {
       const live=current.current.live;
       const delta=last?Math.min(now-last,100):0;last=now;
       if(playing)elapsed.current+=delta;
-      if(now-lastPaint<1000/Math.max(15,project.motion.fps))return;const paintDelta=Math.min(100,now-lastPaint);lastPaint=now;
+      const paintFps=current.current.lightPreview?Math.min(24,project.motion.fps):project.motion.fps;
+      if(now-lastPaint<1000/Math.max(15,paintFps))return;const paintDelta=Math.min(100,now-lastPaint);lastPaint=now;
       if(node.width!==device.width)node.width=device.width;if(node.height!==device.height)node.height=device.height;
       const width=node.width,height=node.height,framing=project.framing;
       ctx.clearRect(0,0,width,height);if(!live){ctx.filter=current.current.gradeFilter || 'none';ctx.fillStyle=preview.background??'#111b2b';ctx.fillRect(0,0,width,height);ctx.filter='none';}
@@ -224,7 +232,7 @@ export function PreviewCanvas(props:Props) {
       }
       boxes.current=[];
       const plateUnit = Math.min(width/976,height/596);
-      if (preview.clock?.decorations) widgets.paintDecorations(ctx,glyphs.current,preview.clock.decorations,width,height,plateUnit);
+      if (preview.clock?.decorations) widgets.paintDecorations(ctx,glyphs.current,preview.clock.decorations,width,height,plateUnit,motion.current.x);
       if(preview.clock&&project.showWidgets){
         const values=widgets.values(moment,samples), drawings: (() => void)[] = [];
         for(const row of preview.clock.rows){

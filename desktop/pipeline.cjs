@@ -288,18 +288,19 @@ function createPipeline({ userData, workers, resources, liveTheme, recorder, des
     // 效果引用的其他图层画面（_rt_imageLayerComposite_<编号>）也决定这一层的内容。
     const sources=ids=>{const found=new Set(),pending=[...ids];while(pending.length){const id=pending.pop();if(found.has(id)||!objects.has(id))continue;found.add(id);for(const match of JSON.stringify(objects.get(id).effects||[]).matchAll(/_rt_imageLayerComposite_(\d+)_/g))pending.push(Number(match[1]));}return [...found];};
     const bakes=path.join(userData,'cache','bakes');
+    const layerPeriod=project.export?.layerPeriod || 0;
     const dirs={},result={},missing=[];
     for(const id of group.targets){
       // 没有求值结果的场景（无脚本信息）退回按整套设置区分。
       const together=[id,...(group.members[id]||[])];
       const content=objects.size?sources(together).map(chain):project.properties;
       const minute=together.some(member=>chain(member).some(object=>daytime.has(object.id))||scriptReadsTime(original.get(member)))?group.minute:undefined;
-      dirs[id]=path.join(bakes,createHash('sha256').update(JSON.stringify([theme.id,stat.mtimeMs,stat.size,full,BAKE,minute,content,together.map(member=>patch.layers[member]),patch.fonts,...(assetVersions?[assetVersions]:[])])).digest('hex').slice(0,24));
+      dirs[id]=path.join(bakes,createHash('sha256').update(JSON.stringify([theme.id,stat.mtimeMs,stat.size,full,BAKE,layerPeriod,minute,content,together.map(member=>patch.layers[member]),patch.fonts,...(assetVersions?[assetVersions]:[])])).digest('hex').slice(0,24));
       try{result[id]=JSON.parse(await fs.readFile(path.join(dirs[id],'baked.json'),'utf8'));await fs.utimes(dirs[id],new Date(),new Date());}
       catch{missing.push(id);}
     }
     const fade=Math.round(BAKE.fade*BAKE.fps);
-    const job={theme:liveTheme(theme),properties:project.properties,patch,playing:true,dpr:1,mode:'bake',targets:missing,particles:missing.filter(id=>group.particles.has(id)),members:group.members,minute:group.minute,
+    const job={theme:liveTheme(theme),properties:project.properties,patch,playing:true,dpr:1,mode:'bake',layerPeriod,targets:missing,particles:missing.filter(id=>group.particles.has(id)),members:group.members,minute:group.minute,
       fps:BAKE.fps,probeFrames:Math.round(BAKE.maxSeconds*BAKE.fps)+1,frames:Math.round(BAKE.seconds*BAKE.fps)+fade,fade,warmup:Math.round(BAKE.warmup*BAKE.fps),sceneWidth,sceneHeight,full,
       crop:{x:0,y:0,width:full.width,height:full.height}};
     return {group,dirs,result,missing,job};

@@ -13,7 +13,7 @@ const {Store}=require('../desktop/store.cjs');
   store.data.settings.roots=[path.join(root,'test-results/窗口样例')];store.save();
   const packaged=process.env.YINGCHUANG_PACKAGED_APP;
   const app=await electron.launch({...(packaged?{executablePath:path.resolve(packaged)}:{}),args:[...(packaged?[]:[root]),'--force-device-scale-factor=1.5'],env:{...process.env,YINGCHUANG_DATA_DIR:data,
-    YINGCHUANG_PYTHON:process.platform==='win32'?path.join(root,'runtime/win/python.exe'):path.join(root,'.venv/bin/python'),YINGCHUANG_DISABLE_GPU:process.platform==='win32'?'0':'1'}});
+    YINGCHUANG_PYTHON:process.env.YINGCHUANG_PYTHON || (process.platform==='win32'?path.join(root,'runtime/win/python.exe'):path.join(root,'.venv/bin/python')),YINGCHUANG_DISABLE_GPU:process.platform==='win32'?'0':'1'}});
   const errors=[],measurements=[];
   try{
     const page=await app.firstWindow();page.on('pageerror',error=>errors.push(error.message));
@@ -27,6 +27,15 @@ const {Store}=require('../desktop/store.cjs');
     await page.getByRole('combobox',{name:'样例下拉列表'}).click();
     await page.getByRole('textbox',{name:'搜索样例下拉列表'}).fill('24');await page.getByRole('option',{name:'选项 24',exact:true}).click();
     assert.match(await page.getByRole('combobox',{name:'样例下拉列表'}).innerText(),/24/);
+    await page.locator('.inspector-tabs').getByRole('tab',{name:'画面',exact:true}).click();
+    const light=page.getByRole('switch',{name:'低负载预览'});
+    await light.check(); assert(await light.isChecked()); await light.uncheck();
+    await page.locator('.inspector-tabs').getByRole('tab',{name:'导出',exact:true}).click();
+    const manual=page.getByRole('switch',{name:'手动指定周期'});
+    await manual.check();
+    const period=page.getByRole('spinbutton',{name:'动画周期数值'});
+    await period.fill('3.15'); assert.equal(await period.inputValue(),'3.15');
+    await manual.uncheck(); assert(!await period.isVisible());
     await page.locator('.inspector-tabs').getByRole('tab',{name:'画面',exact:true}).click();
     const input=page.getByRole('spinbutton',{name:'缩放数值',exact:true}),before=Number(await input.inputValue());
     await page.locator('canvas').hover();await page.mouse.wheel(0,-160);assert(Number(await input.inputValue())>before);

@@ -9,6 +9,15 @@ def decoration_assets(stage, specs, config):
     unit = min(config["预览宽度"]/976, config["预览高度"]/596)
     result = []
     for index, spec in enumerate(specs):
+        if spec["kind"] == "xray":
+            size = (int(config["预览宽度"]), int(config["预览高度"]))
+            path = f"assets/decoration_{index}.png"
+            with Image.open(spec["file"]) as source:
+                picture = ImageOps.exif_transpose(source).convert("RGBA")
+                ImageOps.fit(picture, size, Image.Resampling.LANCZOS).save(stage/path, optimize=True)
+            result.append({"asset": path, "x": .5, "y": .5, "width": size[0]/unit, "height": size[1]/unit,
+                           "opacity": spec["opacity"], "band": max(.05, min(.9, float(spec.get("band", .32))))})
+            continue
         w, h = (max(1, round(spec[key]*unit*2)) for key in ("width", "height"))
         kind = spec["kind"]
         color = (*ImageColor.getrgb(spec["color"]), 255)

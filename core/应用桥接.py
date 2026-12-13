@@ -489,7 +489,9 @@ def config_for(project, device):
               "帧率": motion.get("fps",30), "时钟排版": rows,
               "画面调色": project.get("grade", clockwork.WIDGET_DATA["artDefaults"]["grade"]),
               "组件底板组": project.get("plateGroups", []), "装饰图层": project.get("decorations", []),
-              "视频音量": project.get("properties",{}).get("__videoVolume",0),
+              "视频音量": max(0,min(1,float(project.get("properties",{}).get("__videoVolume",0)))),
+              "视频循环": project.get("export",{}).get("videoLoop",True),
+              "视频轻触": project.get("export",{}).get("videoTap","none"),
               "时钟颜色": {key:widget.get("color","") for key,widget in widgets.items()},
               "导出画质": project.get("export",{}).get("quality","standard")})
     return c

@@ -9,9 +9,9 @@ import { Select } from '../Select';
 import { TemplateThumbnail } from '../TemplateThumbnail';
 
 type Props = { project: Project; update: (change: (project: Project) => void, key?: string) => void; templates: Template[];
-  layered: boolean; onError: (error:Error)=>void; compare: (raw:boolean) => void; onPreviewTemplate: (template: Template | null) => void; onApplyTemplate: (template: Template) => void; onSaveTemplate: (name: string) => Promise<void> };
+  lightPreview: boolean; onLightPreview: (on:boolean) => void; layered: boolean; onError: (error:Error)=>void; compare: (raw:boolean) => void; onPreviewTemplate: (template: Template | null) => void; onApplyTemplate: (template: Template) => void; onSaveTemplate: (name: string) => Promise<void> };
 
-export function FramingPanel({ project, update, templates, compare, onError, layered, onPreviewTemplate, onApplyTemplate, onSaveTemplate }: Props) {
+export function FramingPanel({ lightPreview, onLightPreview, project, update, templates, compare, onError, layered, onPreviewTemplate, onApplyTemplate, onSaveTemplate }: Props) {
   const [naming, setNaming] = useState(false), [name, setName] = useState('');
   return <>
     <div className="inspector-section"><div className="section-title">取景<ResetButton label="重置取景" onClick={() => update(p => { p.framing.scale = 1.06; p.framing.x = .5; p.framing.y = .5; })}/></div>
@@ -23,6 +23,8 @@ export function FramingPanel({ project, update, templates, compare, onError, lay
     <DecorationPanel project={project} update={update} onError={onError}/>
     <GradeControls layered={layered} grade={project.grade} onChange={(patch,key) => update(p => { Object.assign(p.grade, patch); },key)} compare={compare}/>
     <details className="inspector-section advanced" open><summary><ChevronRight size={14}/>感应与动效</summary>
+      <Toggle label="低负载预览" checked={lightPreview} onChange={onLightPreview}/>
+      {lightPreview && <p className="playback-hint">降低实时场景的渲染分辨率，预览叠层最高 24 帧。仅影响这台电脑，导出画质和帧率不变。</p>}
       <Slider label="感应幅度" value={project.motion.amount * 100} min={0} max={10} step={.1} digits={1} suffix="%" onChange={v => update(p => { p.motion.amount = v / 100; }, 'amount')}/>
       <Slider label="平滑程度" value={(1 - project.motion.smoothing) * 100} min={0} max={98} suffix="%" onChange={v => update(p => { p.motion.smoothing = 1 - v / 100; }, 'smoothing')}/>
       <label className="stack-field"><span>播放帧率</span><Select aria-label="播放帧率" value={project.motion.fps} onChange={e => update(p => { p.motion.fps = Number(e.target.value); })}>{[15, 24, 30, 60, 120].map(n => <option key={n} value={n}>{n} 帧 / 秒</option>)}</Select></label>

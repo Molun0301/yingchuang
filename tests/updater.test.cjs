@@ -13,7 +13,7 @@ const release = { tag_name: 'v0.3.0', body: '## 本次更新\n- 更新公告与�
 const pendingNotes = { version: '0.3.0', notes: '下载时保存的公告', url: release.html_url, publishedAt: release.published_at };
 
 // 直接调用主进程注册的处理函数，保留真实公告判断、缓存写入和下载流程。
-function createUpdater({ current = '0.3.0', outputDirectory = '/已有导出目录', update = { seenVersion: '0.2.0' },
+function createUpdater({ platform = process.platform, current = '0.3.0', outputDirectory = '/已有导出目录', update = { seenVersion: '0.2.0' },
   fetch = async () => Response.json(release), directory = path.join(os.tmpdir(), '映窗公告测试'), appImage } = {}) {
   const handlers = {}, requests = [], opened = [], events = [], module = { exports: {} };
   const store = { data: { settings: { outputDirectory, update } }, update(callback) { callback(this.data); } };
@@ -21,7 +21,7 @@ function createUpdater({ current = '0.3.0', outputDirectory = '/已有导出目�
     net: { fetch: (...args) => { requests.push(args[0]); return fetch(...args); } },
     shell: { openExternal: url => { opened.push(url); }, showItemInFolder: file => { opened.push(file); } } };
   vm.runInNewContext(source, { module, require: name => name === 'electron' ? electron : require(name),
-    process: { env: { YINGCHUANG_UPDATE_CURRENT: current, APPIMAGE: appImage }, platform: process.platform, arch: process.arch },
+    process: { env: { YINGCHUANG_UPDATE_CURRENT: current, APPIMAGE: appImage }, platform, arch: process.arch },
     setTimeout() {}, clearTimeout() {}, AbortController });
   module.exports.installUpdater({ store, handle: (name, callback) => { handlers[name] = callback; }, notify: (_channel,event) => events.push(event) });
   return { handlers, store, requests, opened, events, compareVersions: module.exports.compareVersions };
@@ -97,14 +97,24 @@ test('GitHub 与同版本缓存都没有发布说明时不弹公告', async () =
   assert.equal(await empty.handlers['update-changelog'](), null);
 });
 
-test('下载成功后保存该版本公告，重启断网时可以显示', async t => {
+test('macOS 只有其他平台的安装包时保留发布页入口，不选中错误的资源', async () => {
+  const data = { ...release, assets: [{ name: '映窗-Windows-x64.zip' }, { name: '映窗-Linux-arm64.AppImage' }] };
+  const { handlers, opened } = createUpdater({ platform:'darwin', current:'0.2.0', fetch:async () => Response.json(data) });
+  const latest = await handlers['update-check']();
+  assert.equal(latest.available, true);
+  assert.equal(latest.asset, null);
+  handlers['open-release'](latest.url);
+  assert.deepEqual(opened, [release.html_url]);
+});
+
+for (const platform of ['win32','linux']) test(platform + ' 下载成功后保存该版本公告，重启断网时可以显示', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'yingchuang-update-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const body = Buffer.from('映窗更新文件');
-  const name = process.platform === 'win32' ? '映窗-Windows-x64.zip' : `映窗-Linux-${process.arch === 'arm64' ? 'arm64' : 'x86_64'}.AppImage`;
+  const name = platform === 'win32' ? '映窗-Windows-x64.zip' : `映窗-Linux-${process.arch === 'arm64' ? 'arm64' : 'x86_64'}.AppImage`;
   const data = { ...release, assets: [{ name, size: body.length, digest: `sha256:${createHash('sha256').update(body).digest('hex')}`,
     browser_download_url: 'https://github.com/Molun0301/yingchuang/releases/download/v0.3.0/update' }] };
-  const { handlers, store } = createUpdater({ current: '0.2.0', directory,
+  const { handlers, store } = createUpdater({ platform, current: '0.2.0', directory,
     fetch: async url => url.endsWith('/latest') ? Response.json(data) : new Response(body) });
   await handlers['update-check']();
   const downloaded = await handlers['update-download']();

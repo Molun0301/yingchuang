@@ -23,3 +23,32 @@ test('旧作品补齐美术参数，新设置跨序列化与排版模板保留',
   assert.deepEqual(applied.grade, project.grade);
   assert.deepEqual(applied.decorations, project.decorations);
 });
+
+test('旧作品保持自动周期与循环播放，视频轻触动作和手动周期独立保存', () => {
+  const original = model.normalize({ export: { loop: false } });
+  assert.equal(original.export.layerPeriod, 0);
+  assert.equal(original.export.videoLoop, true);
+  assert.equal(original.export.videoTap, 'none');
+  const saved = model.normalize({ export: { videoTap:'pause', videoLoop:false, layerPeriod:1.35 } });
+  assert.deepEqual(model.normalize(JSON.parse(JSON.stringify(saved))), saved);
+  assert.equal(saved.export.videoTap, 'pause');
+  assert.equal(saved.export.videoLoop, false);
+  assert.equal(saved.export.layerPeriod, 1.35);
+  assert.equal(model.exportSettings({layerPeriod:50}).layerPeriod, 12);
+  assert.equal(model.exportSettings({layerPeriod:'bad'}).layerPeriod, 0);
+  assert.equal(model.exportSettings({videoTap:'bad'}).videoTap, 'none');
+});
+
+test('倾斜预览只移动透视窗口，保持覆盖图对齐并恢复画布', () => {
+  const {paintDecorations} = require('../core/组件绘制.cjs');
+  const image = {}, images = new Map([['cover',image]]);
+  for (const tilt of [-1,0,1]) {
+    const rects = [], calls = [];
+    const ctx = {save(){}, beginPath(){}, rect(...args){ rects.push(args); },
+      clip(){ calls.push('clip'); }, drawImage(...args){ calls.push(args); }, restore(){ calls.push('restore'); }};
+    paintDecorations(ctx, images, [{asset:'cover',opacity:1,band:.3}], 800, 480, 1, tilt);
+    const left = (1+tilt)*280;
+    assert.deepEqual(rects, [[0,0,left,480],[left+240,0,560-left,480]]);
+    assert.deepEqual(calls, ['clip',[image,0,0,800,480],'restore']);
+  }
+});

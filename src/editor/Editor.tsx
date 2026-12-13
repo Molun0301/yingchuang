@@ -59,6 +59,8 @@ export function Editor({ theme, state, onClose, onState, onToast }: Props) {
   const screen = useRef<HTMLDivElement>(null), sampleRequest = useRef(0);
   const [sampling,setSampling] = useState<'pick'|'palette'|null>(null), [palette,setPalette] = useState<string[]>([]);
   const [rawGrade, setRawGrade] = useState(false);
+  const [lightPreview, setLightPreview] = useState(() => localStorage.getItem('yingchuang-light-preview') === 'true');
+  useEffect(() => { localStorage.setItem('yingchuang-light-preview', String(lightPreview)); }, [lightPreview]);
   const [playing, setPlaying] = useState(true), [tilt, setTilt] = useState(false), [mask, setMask] = useState(() => localStorage.getItem('yingchuang-camera-mask') !== 'false');
   const [minute, setMinute] = useState<number | null>(null), [timeNotice, setTimeNotice] = useState(false);
   const [task, setTask] = useState<{ at: number; revision: number } | null>(null), [starting, setStarting] = useState(false);
@@ -178,7 +180,7 @@ export function Editor({ theme, state, onClose, onState, onToast }: Props) {
           <button className="icon-button" aria-label="关闭编辑器" onClick={() => void close()}><X size={19}/></button></div></header>
       <div className="editor-body"><div className="preview-panel">
         <div className="preview-glow" style={{ backgroundImage: `url("${theme.preview}")` }}/>
-        <Stage screen={screen} sampling={sampling} onSample={point=>void sample(point)} rawGrade={rawGrade} theme={theme} data={data} project={shown} device={device} loadError={loadError} mode={mode} switchable={fullAvailable && nativeAvailable} liveView={liveView}
+        <Stage lightPreview={lightPreview} screen={screen} sampling={sampling} onSample={point=>void sample(point)} rawGrade={rawGrade} theme={theme} data={data} project={shown} device={device} loadError={loadError} mode={mode} switchable={fullAvailable && nativeAvailable} liveView={liveView}
           onMode={value => update(p => { p.export.mode = value; })} timeVariation={project?.export.timeVariation === true} onTimeVariation={toggleTime} preview={preview}
           pinned={pinned.length ? { count: pinned.length, property: data?.properties.find(p => p.key === pinned[0].visibleProperty)?.label || '', onRelease: releasePinned } : undefined}
           playing={playing} onPlaying={setPlaying} tilt={tilt} onTilt={setTilt} mask={mask} onMask={setMask} minute={minute} onMinute={setMinute}
@@ -188,7 +190,7 @@ export function Editor({ theme, state, onClose, onState, onToast }: Props) {
       </div><aside className="inspector">
         <Segmented className="inspector-tabs" glass={false} label="编辑分类" value={tab} onChange={setTab} options={tabs}/>
         {!project || !data ? <div className="inspector-loading">{loadError ? <TriangleAlert size={20}/> : <LoaderCircle className="spin" size={20}/>}</div> : <div className="inspector-scroll" key={tab}>
-          {tab === 'framing' && <FramingPanel layered={theme.type==='scene' && mode==='native'} onError={error=>onToast(cleanError(error.message),"error")} compare={setRawGrade} project={project} update={update} templates={state.templates} onPreviewTemplate={setTemplatePreview}
+          {tab === 'framing' && <FramingPanel lightPreview={lightPreview} onLightPreview={setLightPreview} layered={theme.type==='scene' && mode==='native'} onError={error=>onToast(cleanError(error.message),"error")} compare={setRawGrade} project={project} update={update} templates={state.templates} onPreviewTemplate={setTemplatePreview}
             onApplyTemplate={template => { update(p => { Object.assign(p, model.applyTemplate(p, template)); }); onToast(`已套用“${template.name}”`, 'info'); }}
             onSaveTemplate={async name => { onState(await window.yingchuang.saveTemplate(name, project)); onToast('排版模板已保存'); }}/>}
           {tab === 'widgets' && <WidgetsPanel palette={palette} sampling={sampling} canSample={Boolean(preview.preview && !preview.busy)}

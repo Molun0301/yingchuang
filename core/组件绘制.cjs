@@ -118,14 +118,22 @@
     }
   }
 
-  function paintDecorations(ctx, images, decorations, width, height, unit) {
+  function paintDecorations(ctx, images, decorations, width, height, unit, tilt = 0) {
     for (const item of decorations) {
       const image = images.get(item.asset);
       if (!image) continue;
       const w = item.width*unit, h = item.height*unit;
       ctx.save();
       ctx.globalAlpha = item.opacity;
-      ctx.drawImage(image,item.x*width-w/2,item.y*height-h/2,w,h);
+      if (item.band) {
+        const gap = width * item.band;
+        const left = (width - gap) * (1 + Math.max(-1, Math.min(1, tilt))) / 2;
+        ctx.beginPath();
+        ctx.rect(0, 0, left, height);
+        ctx.rect(left + gap, 0, Math.max(0, width - left - gap), height);
+        ctx.clip();
+        ctx.drawImage(image, 0, 0, width, height);
+      } else ctx.drawImage(image,item.x*width-w/2,item.y*height-h/2,w,h);
       ctx.restore();
     }
   }

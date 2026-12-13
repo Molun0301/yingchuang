@@ -733,12 +733,20 @@ async function bake(bridge: RecorderBridge, job: RecordJob) {
       };
       let left = W, top = H, right = -1, bottom = -1, fallbackBounds: number[] = [];
       // 粒子和每次渲染都带随机成分的图层不会逐像素重复，只取原来的帧数，不做长观察与周期搜索。
-      const observe = single ? job.frames : probeFrames;
+      // 手动周期只用于可以按时间重新求值的图层。先测整轮边界，再逐帧输出，长周期也只暂存首帧。
+      const manual = !single && job.layerPeriod ? job.layerPeriod : 0;
+      const observe = manual ? Math.round(manual * job.fps) : single ? job.frames : probeFrames;
+      const step = manual ? manual / observe : 1 / job.fps;
+      let changed = false;
       for (let i = 0; i < observe; i++) {
-        const data = await frameAt(i / job.fps);
-        // 只保留原来四秒加淡化的完整帧，长观察段只存分块特征，内存不随上限时长增长。
-        if (i < job.frames) frames.push(data);
-        samples.push(bakeSignature(data, W, H));
+        const data = await frameAt(i * step);
+        if (manual) {
+          if (!i) frames.push(data);
+          else if (!changed && changedPixels(frames[0], data) > 0) changed = true;
+        } else {
+          if (i < job.frames) frames.push(data);
+          samples.push(bakeSignature(data, W, H));
+        }
         for (let y = 0; y < H; y++) {
           const row = y * W * 4;
           let x = 0;
@@ -748,13 +756,13 @@ async function bake(bridge: RecorderBridge, job: RecordJob) {
           while (!data[row + end * 4 + 3]) end--;
           if (x < left) left = x; if (end > right) right = end; if (y < top) top = y; if (y > bottom) bottom = y;
         }
-        if (i === job.frames - 1) fallbackBounds = [left, top, right, bottom];
-        if (i === job.fps * 2 && changedPixels(frames[0], frames[job.fps]) <= limit && changedPixels(frames[0], data) <= limit) { frames.length = 1; break; }
+        if (!manual && i === job.frames - 1) fallbackBounds = [left, top, right, bottom];
+        if (!manual && i === job.fps * 2 && changedPixels(frames[0], frames[job.fps]) <= limit && changedPixels(frames[0], data) <= limit) { frames.length = 1; break; }
       }
-      const still = frames.length === 1;
-      const period = still || single ? null : await detectBakePeriod(samples, job.fps, W, H, frameAt, limit);
+      const still = manual ? !changed : frames.length === 1;
+      const period = still || single ? null : manual || await detectBakePeriod(samples, job.fps, W, H, frameAt, limit);
       if (!still && period === null) [left, top, right, bottom] = fallbackBounds;
-      time = start + (samples.length - 1) / job.fps;
+      time = start + ((manual ? observe : samples.length) - 1) * step;
       if (right < 0) { await bridge.layer({ id: target, width: 0, height: 0, count: 0, bbox: [] }); continue; }
       const width = right - left + 1, height = bottom - top + 1;
       const count = period === null ? frames.length : Math.round(period * job.fps), fps = period === null ? job.fps : count / period;

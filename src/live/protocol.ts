@@ -58,6 +58,7 @@ export type RecordJob = LiveLoad & {
   /** bake 模式：逐个单独渲染的图层编号；其中的粒子系统用透明底单次渲染 */
   targets?: number[];
   particles?: number[];
+  layerPeriod?: number;
   /** 与目标一起渲染成一层的下方图层（合成层取下方画面再处理） */
   members?: Record<number, number[]>;
   /** 随时段变化的变体按一天中的这一分钟渲染 */

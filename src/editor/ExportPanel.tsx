@@ -18,6 +18,12 @@ export function ExportPanel({ data, project, update, device, mode, build }: Prop
       <Segmented glass={false} label="导出画质" value={settings.quality} onChange={quality => set({ quality })} options={(['compact', 'standard', 'high'] as const).map(value => ({ value, label: qualityNames[value] }))}/>
       {build && <div className="estimate"><span>上次导出 · {qualityNames[build.quality]}</span><span>{(build.size / 1048576).toFixed(1)} MB · {when(build.createdAt)}</span></div>}
     </div>
+    {mode === 'native' && data.theme.type === 'scene' && <div className="inspector-section">
+      <div className="section-title">图层动画</div>
+      <Toggle label="手动指定周期" checked={settings.layerPeriod > 0} onChange={v => set({ layerPeriod: v ? 4 : 0 })}/>
+      {settings.layerPeriod > 0 && <Slider label="动画周期" value={settings.layerPeriod} min={.5} max={12} step={.05} digits={2} suffix=" 秒" onChange={v => set({ layerPeriod: v }, 'layer-period')}/>}
+      <p className="playback-hint">{settings.layerPeriod ? '导出时按指定时长截取一轮可重复的烘焙动画。粒子等随机效果仍自动过渡，较长周期会增加包体。' : '默认逐层识别周期。如果动作中途跳回起点，可手动指定一轮动作的时长。'}</p>
+    </div>}
     {mode === 'full' && <div className="inspector-section"><div className="section-title">录制</div>
       <Slider label="循环时长" value={settings.duration} min={2} max={30} suffix=" 秒" onChange={v => set({ duration: v }, 'duration')}/>
       <div className="field-heading"><span>帧率</span></div>

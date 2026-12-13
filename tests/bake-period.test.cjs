@@ -118,3 +118,26 @@ test('小数周期细化后仍遵守半秒下限与复核时间范围',async()=>
  assert.equal(await detect(time=>frame(time,.49)),.98);
  assert.equal(await detect(time=>frame(time,11.05)),null);
 });
+
+test('手动周期完整取样，保留首秒后才变化的图层，静态层只写一帧', async () => {
+ const chunk=source.slice(source.indexOf('async function bake('),source.indexOf('const RealDate'));
+ const compiled=ts.transpileModule(chunk,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+ for(const still of [true,false]){
+  let time=0,now=0,meta;
+  const frames=[];
+  const control={time:0,getLayers:()=>[{id:1}],getLayerProps:()=>({}),setLayerProps(){},seek(at){time=at;}};
+  const matte={copy(){},destroy(){},frame(){return new Uint8Array([still||time<2.2?0:255,0,0,255]);}};
+  const bake=vm.runInNewContext(compiled+';bake',{stage:{style:{}},lastRead:0,performance:{now:()=>now+=3000},
+    load:async()=>({pause(){},canvas:{width:1,height:1,getContext(){}}}),editorOf:()=>control,
+    bakeMatte:()=>matte,matte:{},changedPixels:vm.runInNewContext(code+';changedPixels')});
+  await bake({layer:value=>{meta=value;},frame:pixels=>frames.push(pixels[0]),done(){}},
+   {full:{width:1,height:1},sceneWidth:1,targets:[1],warmup:0,fps:15,frames:68,probeFrames:181,fade:8,layerPeriod:3.15});
+  assert.equal(meta.fade,0);
+  assert.equal(frames.length,still?1:47);
+  assert.equal(meta.period,still?null:3.15);
+  if(!still){
+   assert.equal(frames[0],0);assert.equal(frames.at(-1),255);
+   assert(Math.abs(meta.count/meta.fps-3.15)<1e-6);
+  }
+ }
+});

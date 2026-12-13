@@ -696,6 +696,17 @@ def add_clock(root, layout, config):
     if config.get("时钟排版"):
         element(root, "Var", name="clock_unit", expression="min(#view_width/976,#view_height/596)")
         for item in layout.get("decorations", []):
+            if item.get("band"):
+                # 两侧裁剪同一张覆盖图，反向抵消右侧分组的位移，保证图片不跟着窗口移动。
+                span = f"#view_width*{number((1-item['band'])/2)}"
+                left = f"({span})*(1+#move_x)"
+                right = f"({span})*(1-#move_x)"
+                for x, width in (("0",left), (f"#view_width-({right})",right)):
+                    group = element(root, "Group", x=x, y="0", w=width, h="#view_height", clip="true",
+                                    visibility=f"gt({width},0)")
+                    element(group, "Image", src=item["asset"], x=f"0-({x})", y="0", w="#view_width",
+                            h="#view_height", alpha=round(item["opacity"]*255), antiAlias="true")
+                continue
             element(root, "Image", src=item["asset"], x=f"#view_width*{number(item['x'])}", y=f"#view_height*{number(item['y'])}",
                     w=f"{number(item['width'])}*#clock_unit", h=f"{number(item['height'])}*#clock_unit",
                     align="center", alignV="center", alpha=round(item["opacity"]*255), antiAlias="true")
@@ -828,6 +839,14 @@ def make_manifest(sw, sh, layers, c, clock=None, background="#061633"):
     has_video=any(layer.get("video") for layer in layers)
     if has_video:root.set("transparentSurface","true")
     else:element(root, "Rectangle", w="#view_width", h="#view_height", fillColor=background)
+    volume=number(c.get("视频音量",0))
+    tap_mute=has_video and c.get("视频轻触")=="mute" and c.get("视频音量",0)>0
+    tap_pause=has_video and c.get("视频轻触")=="pause"
+    if tap_pause:
+        element(root,"Var",name="yc_paused",expression="0",const="true")
+    if tap_mute:
+        element(root,"Var",name="yc_muted",expression="0",const="true")
+        volume=f"(1-#yc_muted)*{volume}"
     video_visibility={}
     for layer in layers:
         motion = number(layer["motion"])
@@ -901,14 +920,27 @@ def make_manifest(sw, sh, layers, c, clock=None, background="#061633"):
         element(bt, "VariableCommand", name="center_" + axis, expression="#g_" + axis)
         element(bt, "VariableCommand", name="smooth_" + axis, expression="0")
     element(bt, "VariableCommand", name="motion_ready", expression="1")
+    if tap_mute:
+        element(bt,"VariableCommand",name="yc_muted",expression="1-#yc_muted")
+        for layer in layers:
+            if layer.get("video"):
+                element(bt,"VideoCommand",target="video_"+str(layer["id"]),command="setVolume",volume=volume)
+    if tap_pause:
+        element(bt,"VariableCommand",name="yc_paused",expression="1-#yc_paused")
+        for layer in layers:
+            if not layer.get("video"): continue
+            target="video_"+str(layer["id"])
+            element(bt,"VideoCommand",target=target,command="pause",condition="#yc_paused")
+            element(bt,"VideoCommand",target=target,command="play",condition="eq(#yc_paused,0)")
     external = element(root, "ExternalCommands")
     if has_video or providers:
         init=element(external,"Trigger",action="init")
         for name in providers:element(init,"BinderCommand",name=name,command="refresh")
         for layer in layers:
             if layer.get("video"):
-                element(init,"VideoCommand",target="video_"+str(layer["id"]),command="config",path="'"+layer["video"]+"'",loop="1",scaleMode="2")
+                element(init,"VideoCommand",target="video_"+str(layer["id"]),command="config",path="'"+layer["video"]+"'",loop="1" if c.get("视频循环",True) else "0",scaleMode="2")
     resume = element(external, "Trigger", action="resume")
+    if tap_pause:element(resume,"VariableCommand",name="yc_paused",expression="0")
     for name in providers:element(resume,"BinderCommand",name=name,command="refresh")
     element(resume, "VariableCommand", name="motion_ready", expression="0")
     for axis in ("x", "y"):
@@ -919,8 +951,8 @@ def make_manifest(sw, sh, layers, c, clock=None, background="#061633"):
             if layer.get("video"):
                 target="video_"+str(layer["id"])
                 condition={"condition":video_visibility[target]} if target in video_visibility else {}
+                element(resume,"VideoCommand",target=target,command="setVolume",volume=volume)
                 element(resume,"VideoCommand",target=target,command="play",**condition)
-                element(resume,"VideoCommand",target=target,command="setVolume",volume=number(c.get("视频音量",0)))
                 element(pause,"VideoCommand",target=target,command="pause")
     return xml_bytes(root)
 

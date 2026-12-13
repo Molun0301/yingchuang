@@ -729,6 +729,9 @@ def draw_clock(canvas, stage, clock, center_x, center_y, unit, samples=None):
         with Image.open(stage/item["asset"]) as source:
             image = source.convert("RGBA").resize((w,h), Image.Resampling.LANCZOS)
         image.putalpha(image.getchannel("A").point(lambda alpha:round(alpha*item["opacity"])))
+        if item.get("band"):
+            left = round(w*(1-item["band"])/2)
+            image.paste((0,0,0,0), (left,0,w-left,h))
         canvas.alpha_composite(image,(round(item["x"]*canvas.width-w/2),round(item["y"]*canvas.height-h/2)))
     positioned = []
     for row in clock["rows"]:

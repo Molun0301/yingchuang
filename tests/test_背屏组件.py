@@ -3,7 +3,7 @@ from datetime import datetime
 from hashlib import sha256
 from io import BytesIO
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
@@ -272,7 +272,7 @@ def test_all_localized_widgets_have_complete_glyphs_and_manifest(tmp_path,monkey
             if node.get('srcid') is None:
                 assert src in clock['assets'];referenced.add(src)
             else:
-                path=Path(src)
+                path=PurePosixPath(src)
                 files={file for file in clock['assets'] if re.fullmatch(re.escape(str(path.with_suffix('')))+r'_\d+'+re.escape(path.suffix),file)}
                 assert files;referenced.update(files)
     assert referenced==set(clock['assets'])
@@ -292,7 +292,7 @@ def test_widget_assets_binders_and_complete_product(widgets):
         if not src or src=='assets/bg.png':continue
         if node.get('srcid') is None:assert src in clock['assets']
         else:
-            path=Path(src)
+            path=PurePosixPath(src)
             assert any(re.fullmatch(re.escape(str(path.with_suffix('')))+r'_\d+'+re.escape(path.suffix),file) for file in clock['assets'])
     assert root.get('useVariableUpdater')=='Battery,DateTime.Minute'
     health=root.find("VariableBinders/ContentProviderBinder[@name='MiSteps']")
@@ -356,7 +356,7 @@ def test_manifest_dynamic_images_match_preview_layout(widgets,steps,distance,tem
                 if node.get('visibility') and not evaluate(node.get('visibility'),variables):continue
                 file=node.get('src')
                 if node.get('srcid') is not None:
-                    path=Path(file);file=str(path.with_name(path.stem+'_'+str(int(evaluate(node.get('srcid'),variables)))+path.suffix))
+                    path=PurePosixPath(file);file=str(path.with_name(path.stem+'_'+str(int(evaluate(node.get('srcid'),variables)))+path.suffix))
                 assert file in clock['assets']
                 actual.append((file,evaluate(node.get('x'),variables),evaluate(node.get('w'),variables)))
         width,parts=clockwork.row_parts(row,values)
@@ -525,3 +525,83 @@ def test_png_decoration_survives_hidden_widgets_and_scales_with_its_box(tmp_path
     stamp = tree.find("Image[@src='assets/decoration_0.png']")
     assert stamp.get('alpha') == '166'
     assert tree.get('useVariableUpdater') == 'DateTime.Minute'
+
+
+@pytest.mark.parametrize("loop,tap,volume", [(True, False, .4), (False, True, .6), (False, True, 0)])
+def test_video_control_settings(loop,tap,volume):
+    project = project_for()
+    project["properties"]["__videoVolume"] = volume
+    project["export"].update(videoLoop=loop, videoTap="mute" if tap else "none")
+    config = bridge.config_for(project, {"width":976,"height":596,"name":"测试"})
+    layer = dict(id=7,video="assets/wallpaper.mp4",asset="assets/poster.jpg",x=488,y=298,w=976,h=596,motion=1,rotation=0)
+    tree = ET.fromstring(converter.make_manifest(976,596,[layer],config))
+    cfg = tree.find(".//VideoCommand[@command='config']")
+    assert cfg.get("loop") == str(int(loop))
+    resume = tree.find("ExternalCommands/Trigger[@action='resume']")
+    commands = resume.findall("VideoCommand")
+    assert [c.get("command") for c in commands] == ["setVolume","play"]
+    assert evaluate(commands[0].get("volume"), {"yc_muted":0}) == volume
+    button = tree.find("Button/Triggers/Trigger[@action='up']")
+    assert button.find("VariableCommand[@name='motion_ready']") is not None
+    mute = button.find("VideoCommand")
+    if tap and volume:
+        assert mute.get("target") == "video_7"
+        toggle = button.find("VariableCommand[@name='yc_muted']")
+        for before,after in [(0,1),(1,0)]:
+            assert evaluate(toggle.get("expression"),{"yc_muted":before}) == after
+            assert evaluate(mute.get("volume"),{"yc_muted":after}) == (0 if after else volume)
+    else:
+        assert mute is None
+
+
+def test_xray_package_matches_cover_and_tilt_without_widgets(tmp_path):
+    picture = tmp_path/"cover.jpg"
+    Image.new("RGB",(200,400),"red").save(picture)
+    project = project_for()
+    project["showWidgets"] = False
+    project["decorations"] = [{"kind":"xray","file":str(picture),"opacity":1,"band":.3}]
+    config = bridge.config_for(project, {"width":800,"height":480,"name":"测试"})
+    req = {"theme":{"type":"image"},"project":project,"cacheRoot":tmp_path/"cache","scratchRoot":tmp_path}
+    stage,clock = bridge.prepare_clock(req, config)
+    base = Image.new("RGBA",(800,480),"blue")
+    base.save(stage/"assets/base.png")
+    layer = dict(id=1,asset="assets/base.png",image=base,x=400,y=240,w=800,h=480,motion=1,rotation=0)
+    package,_ = converter.write_product(stage,800,480,[layer],config,"透视",[],[],{},"image",clock)
+    with zipfile.ZipFile(package) as archive:
+        assert archive.testzip() is None
+        root = ET.fromstring(archive.read("manifest.xml"))
+        with Image.open(BytesIO(archive.read("preview.jpg"))) as preview:
+            assert preview.getpixel((10,240))[0] > 240
+            assert preview.getpixel((400,240))[2] > 240
+            assert preview.getpixel((790,240))[0] > 240
+        groups = root.findall("Group[@clip='true']")
+        assert len(groups) == 2
+        for tilt in (-1,0,1):
+            variables = {"view_width":800,"move_x":tilt}
+            left,right = groups
+            edge = evaluate(left.get("w"),variables)
+            start = evaluate(right.get("x"),variables)
+            assert edge == pytest.approx(280*(1+tilt))
+            assert start-edge == pytest.approx(240)
+            assert start+evaluate(right.get("w"),variables) == pytest.approx(800)
+            for group in groups:
+                image = group.find("Image")
+                assert image.get("src") in archive.namelist()
+                assert evaluate(image.get("x"),variables)+evaluate(group.get("x"),variables) == 0
+
+
+def test_tap_pauses_then_plays_and_resets_on_resume():
+    project = project_for()
+    project["export"]["videoTap"] = "pause"
+    config = bridge.config_for(project, {"width":976,"height":596,"name":"测试"})
+    layer = dict(id=3,video="assets/video.mp4",x=488,y=298,w=976,h=596,motion=1,rotation=0)
+    tree = ET.fromstring(converter.make_manifest(976,596,[layer],config))
+    click = tree.find("Button/Triggers/Trigger[@action='up']")
+    toggle = click.find("VariableCommand[@name='yc_paused']")
+    paused = 0
+    for action in ["pause","play"]:
+        paused = evaluate(toggle.get("expression"),{"yc_paused":paused})
+        assert [command.get("command") for command in click.findall("VideoCommand")
+                if evaluate(command.get("condition"),{"yc_paused":paused})] == [action]
+    reset = tree.find("ExternalCommands/Trigger[@action='resume']/VariableCommand[@name='yc_paused']")
+    assert reset.get("expression") == "0"

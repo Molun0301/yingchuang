@@ -94,11 +94,13 @@ function installIpc({ipcMain,getWindow,dialog,shell,store,library,projects,resou
   });
   handle('remove-directory',folder=>{store.update(data=>{data.settings.roots=data.settings.roots.filter(item=>item!==folder);});return scan();});
   handle('import-decoration',async()=>{
-    const selection=await dialog.showOpenDialog(getWindow(),{title:'导入透明 PNG',properties:['openFile'],filters:[{name:'PNG 图片',extensions:['png']}]});
+    const selection=await dialog.showOpenDialog(getWindow(),{title:'导入图片',properties:['openFile'],filters:[{name:'图片',extensions:['png','jpg','jpeg','webp']}]});
     if (selection.canceled) return null;
     const directory=path.join(path.dirname(store.file),'装饰素材');
     await fs.mkdir(directory,{recursive:true});
-    const file=path.join(directory,randomUUID()+'.png');
+    const ext=path.extname(selection.filePaths[0]).toLowerCase();
+    if(!['.png','.jpg','.jpeg','.webp'].includes(ext))throw new Error('请选择 PNG、JPEG 或 WebP 图片');
+    const file=path.join(directory,randomUUID()+ext);
     await fs.copyFile(selection.filePaths[0],file);
     return file;
   });
