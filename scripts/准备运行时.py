@@ -29,12 +29,12 @@ def ffmpeg_runtime(platform, destination):
             (destination/'ffmpeg.exe').write_bytes(package.read(member))
 
 
-def linux_runtime():
+def frozen_runtime(platform):
     work=ROOT/'build/pyinstaller';work.mkdir(parents=True,exist_ok=True)
     # 覆盖默认钩子，保留 Python 模块，同时省去依赖自带的旧 FFmpeg。
     hooks=work/'hooks';hooks.mkdir(exist_ok=True)
     (hooks/'hook-imageio_ffmpeg.py').write_text('hiddenimports = ["imageio_ffmpeg.binaries"]\n',encoding='utf-8')
-    destination=ROOT/'runtime/linux'
+    destination=ROOT/'runtime'/platform
     args=[sys.executable,'-I','-m','PyInstaller','--noconfirm','--clean','--onedir','--name','converter-worker',
           '--distpath',str(work/'dist'),'--workpath',str(work/'work'),'--specpath',str(work),
           '--paths',str(ROOT/'core'),'--collect-submodules','fontTools.ttLib.tables','--additional-hooks-dir',str(hooks),
@@ -43,7 +43,15 @@ def linux_runtime():
           '--add-data',str(ROOT/'core/组件.json')+':.',str(ROOT/'core/应用桥接.py')]
     with (ROOT/'build/转换运行时.log').open('w') as log:subprocess.check_call(args,cwd=ROOT,stdout=log,stderr=subprocess.STDOUT)
     if destination.exists():shutil.rmtree(destination)
-    shutil.copytree(work/'dist/converter-worker',destination)
+    shutil.copytree(work/'dist/converter-worker',destination,symlinks=True)
+    if platform=='mac':
+        import imageio_ffmpeg
+        shutil.copy2(imageio_ffmpeg.get_ffmpeg_exe(),destination/'ffmpeg')
+        (destination/'ffmpeg').chmod(0o755)
+        from 编译网格 import build
+        build('mac')
+        print('macOS 转换运行时已生成',flush=True)
+        return
     # 使用桌面系统已有的标准运行库，避免带入构建机较新的 glibc 依赖。
     for name in ('libstdc++.so.6','libgcc_s.so.1'):
         library=destination/'_internal'/name
@@ -89,6 +97,6 @@ def windows_runtime():
 
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('platform',choices=['linux','win']);args=parser.parse_args()
-    if args.platform=='linux':linux_runtime()
+    parser=argparse.ArgumentParser();parser.add_argument('platform',choices=['linux','win','mac']);args=parser.parse_args()
+    if args.platform in ('linux','mac'):frozen_runtime(args.platform)
     else:windows_runtime()

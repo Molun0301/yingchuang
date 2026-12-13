@@ -9,6 +9,7 @@ root=Path(__file__).resolve().parents[1]/'test-results/窗口样例'
 (root/'materials').mkdir(parents=True,exist_ok=True)
 (root/'models').mkdir(exist_ok=True);(root/'fonts').mkdir(exist_ok=True)
 font=Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts/arial.ttf'
+if not font.is_file():font=Path('/System/Library/Fonts/Supplemental/Arial.ttf')
 if not font.is_file():font=Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf')
 shutil.copyfile(font,root/'fonts/source.ttf')
 image=Image.new('RGBA',(976,596),'#334b78');draw=ImageDraw.Draw(image)

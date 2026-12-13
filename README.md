@@ -9,7 +9,7 @@
 完整特效 · 逐层视差 · 背屏组件 · 一键导出
 
 [![版本](https://img.shields.io/github/v/release/Molun0301/yingchuang?label=%E7%89%88%E6%9C%AC&color=4f8cff)](https://github.com/Molun0301/yingchuang/releases/latest)
-![平台](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%20%7C%20Linux-7a6cff)
+![平台](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%20%7C%20Linux%20%7C%20macOS-7a6cff)
 [![许可证](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-MIT-2ea44f)](LICENSE)
 
 [下载](#下载) · [功能](#功能) · [三步上手](#三步上手) · [常见问题](#常见问题) · [▶ 宣传片](https://www.bilibili.com/video/BV1uGyVzmEh1/)
@@ -22,7 +22,7 @@
 
 ## 功能
 
-[0.7.3 预览版](docs/公开文档/版本说明-0.7.3.md) 新增昼夜壁纸和 X-ray 自动识别、文字昼夜配色。支持[圆形羽化透视](docs/公开文档/版本说明-0.7.2.md)。另见 [0.7.0 预览功能](docs/公开文档/版本说明-0.7.0.md)，包括视频轻触控制、手动动画周期、X-ray 底图透视和低负载预览。下面的下载链接仍指向最新正式版。
+[0.7.3](docs/公开文档/版本说明-0.7.3.md) 新增昼夜壁纸和 X-ray 自动识别、文字昼夜配色。支持[圆形羽化透视](docs/公开文档/版本说明-0.7.2.md)。另见 [0.7.0 预览功能](docs/公开文档/版本说明-0.7.0.md)，包括视频轻触控制、手动动画周期、X-ray 底图透视和低负载预览。新增 Apple 芯片和 Intel Mac 的独立应用包。
 
 | | |
 | --- | --- |
@@ -67,6 +67,10 @@
 | --- | --- | --- |
 | Windows 10/11 x64 | [映窗免安装包（最新版）](https://github.com/Molun0301/yingchuang/releases/latest/download/yingchuang-Windows-x64.zip) | 完整解压后打开“映窗.exe” |
 | Linux x86_64 | [映窗 AppImage（最新版）](https://github.com/Molun0301/yingchuang/releases/latest/download/yingchuang-Linux-x86_64.AppImage) | 赋予执行权限后运行 |
+| macOS · Apple 芯片 | [映窗 arm64](https://github.com/Molun0301/yingchuang/releases/latest/download/yingchuang-macOS-arm64.zip) | 解压后将映窗移到「应用程序」 |
+| macOS · Intel | [映窗 x64](https://github.com/Molun0301/yingchuang/releases/latest/download/yingchuang-macOS-x64.zip) | 解压后将映窗移到「应用程序」 |
+
+macOS 包采用本地签名，未经 Apple 开发者签名与公证，系统可能限制打开。Mac 版请通过发布页手动更新。
 
 链接始终指向最新正式版。国内下载慢可以用 [夸克网盘](https://pan.quark.cn/s/320e0f140cf6)。安装包已包含转换运行时与 FFmpeg，无需另装 Python。[全部版本](https://github.com/Molun0301/yingchuang/releases) · [最新版本说明](https://github.com/Molun0301/yingchuang/releases/latest)
 

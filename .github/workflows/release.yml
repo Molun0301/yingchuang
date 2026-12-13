@@ -1,0 +1,114 @@
+name: 映窗跨平台发布
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+jobs:
+  build:
+    if: >-
+      github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'release: v')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: windows-latest, platform: win, arch: x64}
+          - {runner: ubuntu-22.04, platform: linux, arch: x64}
+          - {runner: macos-15, platform: mac, arch: arm64}
+          - {runner: macos-15-intel, platform: mac, arch: x64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - if: runner.os == 'Windows'
+        run: npm test
+      - name: 准备转换器
+        run: |
+          python -m pip install -r core/requirements.txt
+          if [[ '${{ matrix.platform }}' == win ]]; then
+            python -m pip install ziglang==0.13.0
+          else
+            python -m pip install pyinstaller==6.16.0
+          fi
+          python scripts/准备运行时.py ${{ matrix.platform }} || { tail -100 build/转换运行时.log || true; exit 1; }
+          python tests/准备界面样例.py
+          mkdir -p packages
+      - if: runner.os == 'macOS'
+        name: 构建并验证 macOS 应用
+        run: |
+          test "$(node -p process.arch)" = "${{ matrix.arch }}"
+          npm run package:mac
+          apps=(release/*/映窗.app)
+          app="${apps[0]}"
+          test -d "$app"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          python scripts/检查运行时.py "$app/Contents/Resources"
+          YINGCHUANG_SMOKE_EXIT=1 YINGCHUANG_DIAGNOSTICS=1 "$app/Contents/MacOS/映窗" 2>&1 | tee boot.log
+          grep -q '桌面界面已连接' boot.log
+          ditto -c -k --sequesterRsrc --keepParent "$app" "packages/yingchuang-macOS-${{ matrix.arch }}.zip"
+      - if: runner.os == 'Windows'
+        name: 构建并验证 Windows 应用
+        run: |
+          npm run package:win
+          python scripts/检查运行时.py release/win-unpacked/resources
+          YINGCHUANG_PACKAGED_APP=release/win-unpacked/映窗.exe node tests/窗口验收.cjs
+          cp release/*-Windows-x64.zip packages/yingchuang-Windows-x64.zip
+      - if: runner.os == 'Linux'
+        name: 构建并验证 Linux 应用
+        run: |
+          npm run package:linux
+          python scripts/检查运行时.py release/linux-unpacked/resources
+          cp release/*.AppImage packages/yingchuang-Linux-x86_64.AppImage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.platform }}-${{ matrix.arch }}
+          path: packages/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: packages
+      - name: 校验四个安装包并发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          test "$(git log -1 --format=%s)" = "release: v$version"
+          notes="docs/公开文档/版本说明-$version.md"
+          test -s "$notes"
+          cd packages
+          for name in Windows-x64.zip Linux-x86_64.AppImage macOS-arm64.zip macOS-x64.zip; do
+            test -s "yingchuang-$name"
+          done
+          for zip in *.zip; do unzip -tq "$zip"; done
+          sha256sum yingchuang-* > SHA256SUMS.txt
+          gh release create "v$version" --target "$GITHUB_SHA" --title "映窗 v$version" --notes-file "../$notes" --latest yingchuang-* SHA256SUMS.txt

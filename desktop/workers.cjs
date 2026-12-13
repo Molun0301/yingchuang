@@ -41,7 +41,7 @@ function createWorkers({ core, userData, packaged }) {
     // 运行时目录的按平台约定：Windows 用 win，macOS 用 mac，其余按 linux。
     const platform = process.platform==='win32'?'win':process.platform==='darwin'?'mac':'linux';
     const runtime = packaged ? path.join(process.resourcesPath,'runtime') : path.join(__dirname,'../runtime',platform);
-    if (packaged && process.platform === 'linux') {
+    if (packaged && (process.platform === 'linux' || process.platform === 'darwin')) {
       command = path.join(runtime,'converter-worker'); args = [];
     } else {
       const localPython=path.join(__dirname,process.platform==='win32'?'../.venv/Scripts/python.exe':'../.venv/bin/python');
