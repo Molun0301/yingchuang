@@ -29,7 +29,7 @@ DEFAULTS = {
     "文字中心位置": .74,
     "感应幅度": .020, "感应灵敏度": 4., "平滑系数": .16,
     "横向方向": -1, "纵向方向": 1, "纵向感应比例": .30,
-    "帧率": 30, "显示秒": False, "星期语言": "英文",
+    "帧率": 30, "显示秒": False, "息屏时钟": False, "星期语言": "英文",
     "文字颜色": "原主题", "纹理最长边": 1920, "署名": "",
 }
 MAX_FILE = 256 * 1024 * 1024
@@ -122,7 +122,7 @@ class Package:
     def has(self, name):
         return safe_name(name).casefold() in self.names
 
-    def read(self, name):
+    def read(self, name, limit=None):
         name = safe_name(name)
         if name not in self.entries:
             resolved = self.names.get(name.casefold())
@@ -130,6 +130,8 @@ class Package:
                 raise ConversionError("资源包中缺少：" + name)
             name = resolved
         offset, size = self.entries[name]
+        if limit is not None:
+            size = min(size,limit)
         with self.path.open("rb") as f:
             f.seek(self.base + offset)
             data = f.read(size)
@@ -505,6 +507,8 @@ def load_config(path):
     for key in ("预览宽度", "预览高度", "帧率", "纹理最长边"):
         if not isinstance(c[key], int):
             raise ConversionError(f"配置「{key}」应为整数。")
+    if not isinstance(c["息屏时钟"], bool):
+        raise ConversionError("息屏时钟应为布尔值。")
     if not isinstance(c["显示秒"], bool) or c["星期语言"] not in {"中文", "英文"}:
         raise ConversionError("显示秒应为布尔值，星期语言应为中文或英文。")
     color = c["文字颜色"]
@@ -825,6 +829,65 @@ def add_clock(root, layout, config):
                     w=f"{part['w']+padding}*#clock_unit", **attrs, **align)
 
 
+def add_ambient_clock(root, external, c, touch, tap_pause):
+    """背屏由系统派发息屏事件。所有进入播放的路径都要尊重息屏、宿主暂停和手动暂停。"""
+    awake = "eq(#yc_aod,0)*eq(#yc_suspended,0)"
+    for name in ("yc_aod", "yc_suspended"):
+        root.insert(0, ET.Element("Var", name=name, expression="0", const="true"))
+    root.remove(external)
+    # Video 使用独立底层表面，除隐藏组外还要显式暂停解码并盖上黑底。
+    normal = element(root, "Group", name="yc_screen", visibility="eq(#yc_aod,0)")
+    for child in list(root):
+        if child is normal or child.tag in {"ExternalCommands", "VariableBinders", "Var"}:
+            continue
+        root.remove(child)
+        normal.append(child)
+    idle = element(root, "Group", name="yc_idle", visibility="#yc_aod")
+    element(idle, "Rectangle", w="#view_width", h="#view_height", fillColor="#000000")
+    element(idle, "DateTime", format="hh:mm" if c.get("时制")=="12" else "HH:mm",
+            x=f"#view_width*{number((1+c['避让左侧比例'])/2)}", y="#view_height/2",
+            size="#view_height*0.16", color="#888888", align="center", alignV="center")
+    root.append(external)
+    enter = element(external, "Trigger", action="enterAod")
+    leave = element(external, "Trigger", action="exitAod")
+    pause = external.find("Trigger[@action='pause']")
+    if pause is None:
+        pause = element(external, "Trigger", action="pause")
+    resume = external.find("Trigger[@action='resume']")
+    for trigger, name, value in ((enter,"yc_aod","1"),(leave,"yc_aod","0"),
+                                 (pause,"yc_suspended","1"),(resume,"yc_suspended","0")):
+        trigger.insert(0, ET.Element("VariableCommand", name=name, expression=value, type="number"))
+    if touch:
+        element(enter, "VariableCommand", name="yc_down", expression="0")
+    for trigger in (enter, pause):
+        element(trigger, "AnimationCommand", target="yc_screen", command="pause")
+        element(trigger, "FrameRateCommand", rate="0")
+    for trigger in (leave, resume):
+        element(trigger, "AnimationCommand", target="yc_screen", command="resume", condition=awake)
+        element(trigger, "FrameRateCommand", rate=int(c["帧率"]), condition=awake)
+    for command in root.iter("VideoCommand"):
+        if command.get("command") != "play":
+            continue
+        condition = awake
+        if tap_pause and "#yc_paused" not in command.get("condition",""):
+            condition += "*eq(#yc_paused,0)"
+        if command.get("condition"):
+            condition += f"*({command.get('condition')})"
+        command.set("condition", condition)
+    # 复用亮屏时的时段选择和音量设置，避免同时唤醒多个视频。
+    for command in resume:
+        if command.tag == "VideoCommand":
+            element(leave, command.tag, **command.attrib)
+    for command in pause:
+        if command.tag == "VideoCommand":
+            element(enter, command.tag, **command.attrib)
+    for trigger in root.findall("./Var[@name='yc_minute_watch']/Trigger"):
+        trigger.set("condition", awake)
+    for trigger in root.findall("./VariableBinders/SensorBinder/Trigger"):
+        trigger.set("condition", awake+"*eq(#motion_ready,0)")
+    element(leave, "VariableCommand", name="motion_ready", expression="0")
+
+
 def make_manifest(sw, sh, layers, c, clock=None, background="#061633"):
     from 背屏时钟 import FIELDS
     fields={seg["f"] for row in (clock or {}).get("rows",[]) if row.get("visible") is not False
@@ -876,7 +939,7 @@ def make_manifest(sw, sh, layers, c, clock=None, background="#061633"):
         t = element(v, "Trigger")
         element(t, "VariableCommand", name="smooth_" + axis, expression="#move_" + axis)
     amp = number(c["感应幅度"])
-    max_motion = max(x["motion"] for x in layers)
+    max_motion = max(1.,max(x["motion"] for x in layers))
     extra_x = c["感应幅度"] * max_motion
     extra_y = extra_x * c["纵向感应比例"]
     # 超出最大位移的留边防止倾斜时露出场景边缘。
@@ -996,7 +1059,9 @@ def make_manifest(sw, sh, layers, c, clock=None, background="#061633"):
             if not layer.get("video"): continue
             target="video_"+str(layer["id"])
             element(bt,"VideoCommand",target=target,command="pause",condition="#yc_paused")
-            element(bt,"VideoCommand",target=target,command="play",condition="eq(#yc_paused,0)")
+            visible = video_visibility.get(target)
+            condition = f"eq(#yc_paused,0)*({visible})" if visible else "eq(#yc_paused,0)"
+            element(bt,"VideoCommand",target=target,command="play",condition=condition)
     external = element(root, "ExternalCommands")
     if has_video or providers:
         init=element(external,"Trigger",action="init")
@@ -1007,7 +1072,7 @@ def make_manifest(sw, sh, layers, c, clock=None, background="#061633"):
     resume = element(external, "Trigger", action="resume")
     if touch:
         element(resume, "VariableCommand", name="yc_down", expression="0")
-    if tap_pause:element(resume,"VariableCommand",name="yc_paused",expression="0")
+    if tap_pause and not c.get("息屏时钟"):element(resume,"VariableCommand",name="yc_paused",expression="0")
     for name in providers:element(resume,"BinderCommand",name=name,command="refresh")
     element(resume, "VariableCommand", name="motion_ready", expression="0")
     for axis in ("x", "y"):
@@ -1023,11 +1088,16 @@ def make_manifest(sw, sh, layers, c, clock=None, background="#061633"):
                 element(resume,"VideoCommand",target=target,command="setVolume",volume=volume)
                 element(resume,"VideoCommand",target=target,command="play",**condition)
                 element(pause,"VideoCommand",target=target,command="pause")
+    if not c["感应幅度"] and not any(layer.get("sequence",{}).get("mode")=="tilt" for layer in layers) \
+            and not any(item.get("band") and not item.get("touch") for item in (clock or {}).get("decorations",[])):
+        binders.remove(sensor)
+    if c.get("息屏时钟"):
+        add_ambient_clock(root, external, c, touch, tap_pause)
     return xml_bytes(root)
 
 
 def geometry(sw, sh, layers, c, width, height, dx=0, dy=0):
-    maximum = max(x["motion"] for x in layers)
+    maximum = max(1.,max(x["motion"] for x in layers))
     ax = c["感应幅度"] * maximum
     ay = ax * c["纵向感应比例"]
     scale = max(width * (1 + 2 * ax) / sw, height * (1 + 2 * ay) / sh) * c["画面缩放"]
@@ -1153,12 +1223,14 @@ def write_product(stage, sw, sh, layers, config, name, restored, notes, details,
         description="自定义星期、日期和时间排版。"+description
     if restored:
         description+=" 动效包括"+ "、".join(restored[:10])+"。"
+    if config.get("息屏时钟"):
+        description+=" 支持息屏时钟。"
     author=config["署名"] or "本地背屏适配"
     meta={"titles":{"fallback":title,"zh_CN":title},
           "descriptions":{"fallback":description,"zh_CN":description},
           "authors":{"fallback":author},"designers":{"fallback":author},
           "subResourceType":"REAREye","resSubType":"reareye_import","isRearScreenEditable":False,
-          "isThirdParties":True,"supportAon":False}
+          "isThirdParties":True,"supportAon":bool(config.get("息屏时钟"))}
     (stage/"metadata.mrm").write_text(json.dumps(meta,ensure_ascii=False,indent=2),encoding="utf-8")
     desc=ET.Element("MIUI_Theme_Values")
     for key,text in (("title",title),("description",description),("author",author),("designer",author),("version","1")):

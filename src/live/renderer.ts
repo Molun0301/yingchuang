@@ -2,6 +2,7 @@
 // 壁纸脚本在这里执行，本页不持有任何文件或系统接口。
 import { mount, editorOf, type AudioSource, type SceneInstance, type Source } from '@webwallgl/editor';
 import type { ChildMessage, LiveLoad, LivePatch, LiveTheme, LutResult, ObserveLayer, ObserveRequest, ObserveSnapshot, ParentMessage, RecordJob } from './protocol';
+import { assetReader, normal } from './assets';
 import { frameScene } from './framing';
 
 type RecorderBridge = {
@@ -39,8 +40,6 @@ function readPackage(buffer: ArrayBuffer) {
   for (const [name, offset, size] of entries) files.set(normal(name), bytes.subarray(position + offset, position + offset + size));
   return files;
 }
-const ENGINE_FALLBACK = /^(effects|materials\/effects|shaders\/effects)\//;
-const normal = (name: string) => name.replace(/\\/g, '/').replace(/^(\.\/|\/)+/, '').toLowerCase();
 const encodePath = (name: string) => name.replace(/\\/g, '/').replace(/^(\.\/|\/)+/, '').split('/').map(encodeURIComponent).join('/');
 
 async function fetchBytes(url: string, signal?: AbortSignal) {
@@ -62,7 +61,8 @@ function packageOf(theme: LiveTheme) {
 
 const numbers = (raw: unknown, fallback: number[]) => {
   const value = raw && typeof raw === 'object' && 'value' in (raw as object) ? (raw as { value: unknown }).value : raw;
-  const parts = String(value ?? '').trim().split(/\s+/).map(Number);
+  if (value == null || value === '') return fallback;
+  const parts = Array.isArray(value) ? value.map(Number) : String(value).trim().split(/\s+/).map(Number);
   return fallback.map((item, index) => Number.isFinite(parts[index]) ? parts[index] : item);
 };
 
@@ -220,22 +220,16 @@ function sourceFor({ theme, patch }: LiveLoad, lut?: LutGrid): Source {
     scenePkg: async () => { throw new Error('场景改由目录读取器装配'); },
     sceneDir: async signal => {
       const files = await packageOf(theme);
-      const cache = new Map<string, Uint8Array | null>();
-      const read = async (name: string, abort?: AbortSignal) => {
-        const key = normal(name);
-        if (cache.has(key)) return cache.get(key)!;
+      const read = assetReader(async (name, abort) => {
         lastRead = performance.now();
+        const key = normal(name);
         let value: Uint8Array | null = null;
         if (patch.fonts[name]) value = await fetchBytes(patch.fonts[name], abort);
         value ??= files?.get(key) ?? null;
-        // 资源包主题的全部内容都在包内；散装工程才按目录读取。
         if (!value && !files) value = await fetchBytes(theme.base + encodePath(name), abort);
-        // 引擎目录只补散装工程引用的内置特效；公共着色器头与内置粒子贴图由渲染器自带的重建版本处理，官方原文件与其不兼容。
-        if (!value && theme.engine && ENGINE_FALLBACK.test(key)) value = await fetchBytes(theme.engine + encodePath(name), abort);
         if (value && key === normal(entry)) value = patchScene(new TextDecoder().decode(value), patch, lut);
-        cache.set(key, value);
         return value;
-      };
+      }, theme.engine ? (name, abort) => fetchBytes(theme.engine + encodePath(name), abort) : undefined);
       if (!await read(entry, signal)) return null;
       return { entry, read };
     },
@@ -295,6 +289,7 @@ function parallaxPlan(objects: SceneObject[]): ParallaxNode[] {
   const depthOf = (object: SceneObject): number => {
     const id = Number(object.id);
     if (!depths.has(id)) {
+      depths.set(id, 0);
       const parent = object.parent != null ? byId.get(Number(object.parent)) : undefined;
       depths.set(id, numbers(object.parallaxDepth, [parent ? depthOf(parent) : 0, 0])[0]);
     }
@@ -303,7 +298,7 @@ function parallaxPlan(objects: SceneObject[]): ParallaxNode[] {
   const bound = (value: unknown) => Boolean(value && typeof value === 'object' && ('script' in value || 'animation' in value));
   return objects.map(object => ({ id: Number(object.id), parent: object.parent != null ? Number(object.parent) : null,
     motion: Math.min(2, Math.max(0.2, 1 + depthOf(object) * 0.45)), movable: !bound(object.origin),
-    drawn: 'image' in object || 'particle' in object || 'text' in object }));
+    drawn: object.visible !== false && ('image' in object || 'particle' in object || 'text' in object) }));
 }
 
 /** 按手机图层模式移动各层：每层的世界位移 = 倾斜量 × 自身倍数；子层只补与上级已移动量的差值，脚本或时间轴控制位置的层保持不动。 */
@@ -540,7 +535,7 @@ function bakeMatte(gl: WebGL2RenderingContext, width: number, height: number) {
       } finally { gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, framebuffer); if (scissor) gl.enable(gl.SCISSOR_TEST); }
     },
     /** 抠出一帧并读回：自上而下的非预乘 RGBA，透明处全为 0 */
-    frame: (particle: boolean) => withBakeGL(gl, state, () => {
+    frame: (particle: boolean, buffer?: Uint8Array) => withBakeGL(gl, state, () => {
       for (const name of [gl.BLEND, gl.DEPTH_TEST, gl.SCISSOR_TEST, gl.CULL_FACE, gl.STENCIL_TEST, gl.DITHER,
         gl.RASTERIZER_DISCARD, gl.SAMPLE_ALPHA_TO_COVERAGE, gl.SAMPLE_COVERAGE]) gl.disable(name);
       gl.colorMask(true, true, true, true); gl.bindVertexArray(resources.vao);
@@ -552,7 +547,7 @@ function bakeMatte(gl: WebGL2RenderingContext, width: number, height: number) {
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
       gl.pixelStorei(gl.PACK_ALIGNMENT, 1); gl.pixelStorei(gl.PACK_ROW_LENGTH, 0); gl.pixelStorei(gl.PACK_SKIP_PIXELS, 0); gl.pixelStorei(gl.PACK_SKIP_ROWS, 0);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, resources.output); gl.readBuffer(gl.COLOR_ATTACHMENT0);
-      const data = new Uint8Array(width * height * 4);
+      const data = buffer ?? new Uint8Array(width * height * 4);
       gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, data);
       return data;
     }),
@@ -565,10 +560,12 @@ function bakeMatte(gl: WebGL2RenderingContext, width: number, height: number) {
 }
 
 /** 两帧之间变化（任一通道相差超过 2）的像素数 */
-function changedPixels(a: Uint8Array, b: Uint8Array) {
+function changedPixels(a: Uint8Array, b: Uint8Array, stopAfter = Infinity) {
   let changed = 0;
   for (let i = 0; i < a.length; i += 4) {
-    if (Math.abs(a[i] - b[i]) > 2 || Math.abs(a[i + 1] - b[i + 1]) > 2 || Math.abs(a[i + 2] - b[i + 2]) > 2 || Math.abs(a[i + 3] - b[i + 3]) > 2) changed++;
+    if (Math.abs(a[i] - b[i]) > 2 || Math.abs(a[i + 1] - b[i + 1]) > 2 || Math.abs(a[i + 2] - b[i + 2]) > 2 || Math.abs(a[i + 3] - b[i + 3]) > 2) {
+      if (++changed > stopAfter) break;
+    }
   }
   return changed;
 }
@@ -696,7 +693,7 @@ async function bake(bridge: RecorderBridge, job: RecordJob) {
   // 直接读取 WebGL 缓冲的原始像素：经 2D 画布复制会丢掉透明度为 0 的像素颜色（加法发光就存在这里）。
   const canvas = scene.canvas, gl = canvas.getContext('webgl2')!;
   const W = canvas.width, H = canvas.height, scale = W / job.sceneWidth, matting = bakeMatte(gl, W, H);
-  // 静止判断：第 1、2 秒与第 0 帧相比，变化像素数都不超过整幅的万分之一。
+  // 周期复核允许整幅万分之一的像素偏差。静止判断逐帧比较，避免整秒循环被误判为静图。
   const limit = Math.max(4, W * H / 10000);
   let time = control.time;
   try {
@@ -726,7 +723,7 @@ async function bake(bridge: RecorderBridge, job: RecordJob) {
       }
       const frames: Uint8Array[] = [], samples: Float32Array[] = [];
       const start = time + 1 / job.fps, { probeFrames, fade } = job as RecordJob & { probeFrames: number; fade: number };
-      const frameAt = async (seconds: number) => {
+      const frameAt = async (seconds: number, buffer?: Uint8Array) => {
         const at = start + seconds;
         if (single) { await control.seek(at); matting.copy(); }
         else {
@@ -734,7 +731,7 @@ async function bake(bridge: RecorderBridge, job: RecordJob) {
           // 白底那次只推进万分之一秒，脚本与动画状态几乎不变。
           matte.clear = 'white'; await control.seek(at + 1e-4); matting.copy(true); matte.clear = 'black';
         }
-        return matting.frame(single);
+        return matting.frame(single, buffer);
       };
       let left = W, top = H, right = -1, bottom = -1, fallbackBounds: number[] = [];
       // 粒子和每次渲染都带随机成分的图层不会逐像素重复，只取原来的帧数，不做长观察与周期搜索。
@@ -742,12 +739,25 @@ async function bake(bridge: RecorderBridge, job: RecordJob) {
       const manual = !single && job.layerPeriod ? job.layerPeriod : 0;
       const observe = manual ? Math.round(manual * job.fps) : single ? job.frames : probeFrames;
       const step = manual ? manual / observe : 1 / job.fps;
-      let changed = false;
+      let changed = false, scratch: Uint8Array | undefined;
       for (let i = 0; i < observe; i++) {
-        const data = await frameAt(i * step);
+        // 静止段只留首帧和一块读回缓冲区。开始变化后才为后续帧分配独立空间。
+        const data = await frameAt(i * step, scratch);
+        if (i && !changed && !single) {
+          changed = changedPixels(frames[0], data, 0) > 0;
+          if (!changed) {
+            scratch = data;
+            if (!manual) {
+              if (i === job.fps * 2) { frames.length = 1; break; }
+              if (i < job.frames) frames.push(frames[0]);
+              samples.push(samples[0]);
+            }
+            continue;
+          }
+          scratch = undefined;
+        }
         if (manual) {
           if (!i) frames.push(data);
-          else if (!changed && changedPixels(frames[0], data) > 0) changed = true;
         } else {
           if (i < job.frames) frames.push(data);
           samples.push(bakeSignature(data, W, H));
@@ -762,7 +772,6 @@ async function bake(bridge: RecorderBridge, job: RecordJob) {
           if (x < left) left = x; if (end > right) right = end; if (y < top) top = y; if (y > bottom) bottom = y;
         }
         if (!manual && i === job.frames - 1) fallbackBounds = [left, top, right, bottom];
-        if (!manual && i === job.fps * 2 && changedPixels(frames[0], frames[job.fps]) <= limit && changedPixels(frames[0], data) <= limit) { frames.length = 1; break; }
       }
       const still = manual ? !changed : frames.length === 1;
       const period = still || single ? null : manual || await detectBakePeriod(samples, job.fps, W, H, frameAt, limit);

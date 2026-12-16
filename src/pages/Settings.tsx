@@ -4,22 +4,48 @@ import { CloudFog, Droplets, Sun, Moon, SunMoon, LayoutGrid, Grid3x3, FolderOpen
 import type { AppState, Device } from '../types';
 import { Glass, type Appearance } from '../appearance';
 import { Segmented, type ToastKind } from '../ui';
-import { Toggle } from '../controls';
-import { TemplateThumbnail } from '../TemplateThumbnail';
+import { Slider, Toggle } from '../controls';
+import { DeviceArt, TemplateThumbnail } from '../TemplateThumbnail';
 import { UpdateSettingsSection, type useUpdater } from '../Updater';
 
-/** 机型示意：按真机比例画出背屏、圆角与镜头位置 */
-function DeviceArt({ device }: { device: Device }) {
-  return <span className="device-art" style={{ aspectRatio: `${device.width} / ${device.height}`, borderRadius: `${device.cornerRadius / device.width * 100}% / ${device.cornerRadius / device.height * 100}%` }}>
-    <span className="device-safe" style={{ width: `${device.safeLeft * 100}%` }}/>
-    {device.camera.ys.map(y => <i key={y} style={{ left: `${device.camera.x / device.width * 100}%`, top: `${y / device.height * 100}%`, width: `${device.camera.r * 2 / device.width * 100}%` }}/>)}
-  </span>;
+function CameraCalibration({ device, state, merge, notify }: Pick<Props,'state'|'merge'|'notify'> & {device: Device}) {
+  const [camera,setCamera]=useState(device.camera);
+  const {x,ys:[top,bottom],r}=camera;
+  const edge=Math.round(device.width*device.safeLeft);
+  async function save(reset=false) {
+    const cameras={...state.settings.cameras};
+    if(reset)delete cameras[device.id];
+    else cameras[device.id]=camera;
+    try {
+      const result=await window.yingchuang.settings({ cameras });
+      merge(result);
+      const saved=result.devices?.find(item=>item.id===device.id);
+      if(saved)setCamera(saved.camera);
+      notify(reset?'已恢复机型默认值':'已保存镜头校准');
+    } catch(error) {notify((error as Error).message,'error');}
+  }
+  const field={step:.5,digits:1,suffix:' px'};
+  return <details className="camera-settings">
+    <summary>校准镜头 · {device.name}</summary>
+    <div className="camera-adjust">
+      <div><DeviceArt device={{...device,camera}}/><p>按背屏像素调整，只影响预览。虚线是系统避让边界。</p></div>
+      <div>
+        <Slider {...field} label="水平圆心" value={x} min={r} max={edge-r} onChange={x=>setCamera({...camera,x})}/>
+        <Slider {...field} label="上镜头圆心高度" value={top} min={r} max={bottom-2*r} onChange={y=>setCamera({...camera,ys:[y,bottom]})}/>
+        <Slider {...field} label="下镜头圆心高度" value={bottom} min={top+2*r} max={device.height-r} onChange={y=>setCamera({...camera,ys:[top,y]})}/>
+        <Slider {...field} label="镜头外圈半径" value={r} min={80} max={Math.min(x,edge-x,top,device.height-bottom,Math.floor(bottom-top)/2)} onChange={r=>setCamera({...camera,r})}/>
+        <div className="row-actions"><button className="button primary" onClick={()=>void save()}>保存校准</button>
+          <button className="text-button" onClick={()=>void save(true)}>恢复机型默认值</button></div>
+      </div>
+    </div>
+  </details>;
 }
 
 type Props = { state: AppState; setState: (state: AppState) => void; merge: (value: Partial<AppState>) => void; appearance: Appearance; setAppearance: (patch: Partial<Appearance>) => void;
   notify: (message: string, kind?: ToastKind) => void; updater: ReturnType<typeof useUpdater>; onAddDirectory: () => void };
 
 export function SettingsPage({ state, setState, merge, appearance, setAppearance, notify, updater, onAddDirectory }: Props) {
+  const device=state.devices.find(item=>item.id===state.settings.deviceId) ?? state.devices[state.devices.length-1];
   const [renaming, setRenaming] = useState(''), [name, setName] = useState('');
   return <div className="content-scroll settings-page">
     <Glass as="section" refraction={false} className="settings-section"><h2>外观</h2>
@@ -31,17 +57,18 @@ export function SettingsPage({ state, setState, merge, appearance, setAppearance
     <Glass as="section" refraction={false} className="settings-section"><h2>机型</h2>
       <div className="device-cards">{state.devices.map(device => <button key={device.id} className="device-card" aria-pressed={state.settings.deviceId === device.id} onClick={async () => merge(await window.yingchuang.settings({ deviceId: device.id }))}>
         <DeviceArt device={device}/><b>{device.name}</b><small>{device.width} × {device.height}</small></button>)}</div>
+      <CameraCalibration key={device.id} device={device} state={state} merge={merge} notify={notify}/>
     </Glass>
     <Glass as="section" refraction={false} className="settings-section"><h2>导出</h2>
       <div className="settings-row"><div><h3>保存位置</h3><p className="path-text" title={state.settings.outputDirectory}>{state.settings.outputDirectory}</p></div>
-        <div className="row-actions"><button className="text-button" onClick={() => void window.yingchuang.openOutput()}><FolderOpen size={14}/>打开</button><button className="button secondary" onClick={async () => { const next = await window.yingchuang.chooseDirectory('output'); if (next) setState(next); }}>更改</button></div></div>
+        <div className="row-actions"><button className="text-button" onClick={() => void window.yingchuang.openOutput()}><FolderOpen size={14}/>打开</button><button className="button secondary" onClick={async () => { const next = await window.yingchuang.chooseDirectory('output'); if (next) merge(next); }}>更改</button></div></div>
     </Glass>
     <Glass as="section" refraction={false} className="settings-section"><div className="settings-section-heading"><h2>壁纸目录</h2><button className="text-button" onClick={onAddDirectory}><Plus size={15}/>添加</button></div>
       {state.roots.map(root => <div className="directory-row" key={root}><FolderOpen size={18}/><div><span title={root}>{root}</span><small>自动发现</small></div></div>)}
       {state.settings.roots.map(root => <div className="directory-row" key={'manual-' + root}><FolderOpen size={18}/><div><span title={root}>{root}</span><small>手动添加</small></div><button className="icon-button" aria-label={`移除目录 ${root}`} onClick={async () => setState(await window.yingchuang.removeDirectory(root))}><X size={16}/></button></div>)}
     </Glass>
     <Glass as="section" refraction={false} className="settings-section"><h2>排版模板</h2>
-      <div className="template-list">{state.templates.map(template => <div className="template-row" key={template.id}><TemplateThumbnail template={template} compact/>
+      <div className="template-list">{state.templates.map(template => <div className="template-row" key={template.id}><TemplateThumbnail device={device} template={template} compact/>
         {renaming === template.id ? <form className="template-name" onSubmit={async e => { e.preventDefault(); merge(await window.yingchuang.renameTemplate(template.id, name.trim() || template.name)); setRenaming(''); }}>
           <input autoFocus aria-label="模板名称" value={name} onChange={e => setName(e.target.value)}/><button type="submit" className="icon-button" aria-label="保存名称"><Check size={16}/></button><button type="button" className="icon-button" aria-label="取消" onClick={() => setRenaming('')}><X size={14}/></button></form>
           : <div className="template-row-name"><b>{template.name}</b><small>{template.builtin ? '内置' : '我的排版'}</small></div>}

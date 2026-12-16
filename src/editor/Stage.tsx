@@ -60,7 +60,9 @@ export function Stage(props: Props) {
   const live = useRef<LiveStageHandle>(null), notesButton = useRef<HTMLButtonElement>(null);
   const [dpr, setDpr] = useState(0), [canvasReady, setCanvasReady] = useState(false), [loadMs, setLoadMs] = useState(0);
   const [audioUrl, setAudioUrl] = useState(''), [notesOpen, setNotesOpen] = useState(false);
-  const matrix = useMemo(() => project && !props.rawGrade ? gradeMatrix(project.grade) : null, [project?.grade, props.rawGrade]);
+  const grade = project?.grade;
+  const matrix = useMemo(() => grade && !props.rawGrade ? gradeMatrix(grade) : null,
+    [grade?.brightness, grade?.contrast, grade?.saturation, grade?.warmth, grade?.preset, grade?.strength, props.rawGrade]);
   const gradeFilter = useMemo(() => {
     if (!matrix) return undefined;
     const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter id="grade" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="' + matrix.join(' ') + '"/></filter></svg>';
@@ -99,7 +101,7 @@ export function Stage(props: Props) {
         {theme.type === 'scene' && mode === 'native' && <Glass className="segmented-control time-toggle" title="背屏按系统时间切换昼夜画面；导出时间和包体会增加">
           <div className="segment-track">
             {props.timeVariation && <span className="segment-indicator" style={{ width: '100%' }}/>}
-            <button type="button" role="switch" aria-checked={props.timeVariation} aria-label="随时间变化（实验）" className={props.timeVariation ? 'active' : ''} onClick={() => props.onTimeVariation(!props.timeVariation)}><Clock3 size={13}/><span>随时间变化</span><small>{theme.features?.time.length?'已识别':'实验'}</small></button>
+            <button type="button" role="switch" aria-checked={props.timeVariation} aria-label="随时间变化（实验）" className={props.timeVariation ? 'active' : ''} onClick={() => props.onTimeVariation(!props.timeVariation)}><Clock3 size={13}/><span>随时间变化</span><small>{data?.theme.features?.time.length?'已识别':'实验'}</small></button>
           </div>
         </Glass>}
       </div>

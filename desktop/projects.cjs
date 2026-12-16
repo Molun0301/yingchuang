@@ -24,12 +24,21 @@ class Projects {
   constructor(store, inspect, runWorker) {
     this.store=store;this.inspect=inspect;this.runWorker=runWorker;
   }
-  async forTheme(theme) {
-    const saved=this.store.data.projects[theme.id];
+  async forTheme(theme, saved=this.store.data.projects[theme.id]) {
     const project=saved?model.normalize({...saved,properties:{...theme.propertyValues,...saved.properties}})
       :model.create({properties:theme.propertyValues,hasClock:(await this.inspect(theme)).hasClock});
     model.syncTextCycle(project,theme.features?.schedule);
     return project;
+  }
+  async prepareExport({theme,saved,device,outputDirectory}, exportMode, signal) {
+    // 排到这张才解析场景。使用入队时保存的作品，后续编辑不应改变本次结果。
+    if(saved && theme.type==='scene' && !theme.features)await this.inspect(theme,device);
+    signal.throwIfAborted();
+    const project=await this.forTheme(theme,saved);
+    signal.throwIfAborted();
+    await this.ensureClockFont(theme,project);
+    const mode=await exportMode(theme,project);
+    return {theme,project,device,outputDirectory,mode};
   }
   forStorage(theme, project) {
     const saved=model.normalize(project);
@@ -92,10 +101,17 @@ class Projects {
   async applyTemplate(themes, id) {
     const template=this.store.snapshot().templates.find(item=>item.id===id);
     if(!template)throw new Error('排版模板不存在。');
-    const applied=[];
-    for(const theme of themes)applied.push([theme,model.applyTemplate(await this.forTheme(theme),template)]);
-    for(const [theme,project] of applied)this.store.data.projects[theme.id]=this.forStorage(theme,project);
-    this.store.save();
+    // 模板会直接指定是否显示组件，不需要逐张解析原始时钟和字体。
+    const projects={...this.store.data.projects};
+    for(const theme of themes){
+      const saved=projects[theme.id];
+      const current=saved ? await this.forTheme(theme,saved) : model.create({properties:theme.propertyValues});
+      const project=model.applyTemplate(current,template);
+      model.syncTextCycle(project,theme.features?.schedule);
+      projects[theme.id]=this.forStorage(theme,project);
+    }
+    this.store.save({...this.store.data,projects});
+    this.store.data.projects=projects;
   }
 }
 function templateName(name) { return String(name).trim().slice(0,40)||'新排版'; }

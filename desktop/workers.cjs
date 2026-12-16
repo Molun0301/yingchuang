@@ -20,6 +20,15 @@ function workerMessage(message = '') {
   return message ? '转换未完成：' + message : '转换进程未完成，请检查壁纸文件后重试。';
 }
 
+// 转换核心直接读取源文件。跨进程只传它实际使用的字段，避免每次调字号都序列化
+// 原始工程、完整属性选项表和壁纸库标签。文件属性用于让替换的素材使预览缓存失效。
+function workerTheme(theme) {
+  const { id, title, type, source, engineRoots, resolvedScene, scriptSignature, scriptResult } = theme;
+  const properties = theme.properties.filter(p => p.type==='file' || p.type==='scenetexture')
+    .map(({key,type}) => ({key,type}));
+  return { id, title, type, source, engineRoots, resolvedScene, scriptSignature, scriptResult, properties };
+}
+
 function createWorkers({ core, userData, packaged }) {
   const { lunar } = require(path.join(core,'组件绘制.cjs'));
   const processes = new Set(), activeTasks = new Set();
@@ -121,7 +130,7 @@ function createWorkers({ core, userData, packaged }) {
           else resolve(result);
         });
         child.stdin.on('error',()=>{});
-        child.stdin.end(JSON.stringify({ ...input,...(['preview','motion-preview','clock','export'].includes(input.operation)?{widgetSamples:lunar(new Date())}:{}),cacheRoot,scratchRoot,exportStagingRoot })+'\n');
+        child.stdin.end(JSON.stringify({ ...input,...(input.theme?{theme:workerTheme(input.theme)}:{}),...(['preview','motion-preview','clock','export'].includes(input.operation)?{widgetSamples:lunar(new Date())}:{}),cacheRoot,scratchRoot,exportStagingRoot })+'\n');
         if (signal?.aborted) abort();
       });
       committed=input.operation==='export';
@@ -146,4 +155,4 @@ function createWorkers({ core, userData, packaged }) {
   }
   return { runWorker, stopWorker, trackProcess, fillSpares, shutdown };
 }
-module.exports = { createWorkers };
+module.exports = { createWorkers, workerTheme };

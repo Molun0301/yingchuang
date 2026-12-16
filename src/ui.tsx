@@ -62,40 +62,62 @@ export function useNavIndicator(active: string) {
   return { ref, indicator: box ? <span className="nav-indicator" style={{ transform: `translateY(${box.y}px)`, height: box.h }}/> : null };
 }
 
-/**
- * 以当前壁纸封面作为模糊环境光，给玻璃提供可折射的内容；新图加载完成后才淡入。
- * 只取封面第一帧：很多封面是动图，直接作背景会让整片界面底色不停变化。
- * 封面多是 192～1024 像素的小图，铺满窗口要放大好几倍：按放大倍数给足模糊，液态玻璃下也不出现马赛克。
- */
+/** 用一张缩小的静帧给玻璃和动图封面打底。直接显示画布，避免同步编码和重新解码。 */
+function loadPoster(src: string, limit: number, show: (canvas: HTMLCanvasElement) => void) {
+  const image = new Image();
+  image.decoding = 'async';
+  image.onload = () => {
+    const ratio = Math.min(1, limit / Math.max(image.naturalWidth, image.naturalHeight, 1));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * ratio));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * ratio));
+    canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height);
+    show(canvas);
+  };
+  image.src = src;
+  return () => { image.onload = null; image.removeAttribute('src'); };
+}
+
 export function Ambient({ image, enabled }: { image: string; enabled: boolean }) {
-  const [layers, setLayers] = useState<{ src: string; key: number; image: string; blur: number }[]>([]);
-  const serial = useRef(0);
+  const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!enabled || !image) return;
-    const key = ++serial.current, probe = new Image();
-    probe.crossOrigin = 'anonymous';
-    probe.onload = () => {
-      if (key !== serial.current) return;
-      const longest = Math.max(probe.naturalWidth, probe.naturalHeight, 1), ratio = Math.min(1, 480 / longest);
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(probe.naturalWidth * ratio)); canvas.height = Math.max(1, Math.round(probe.naturalHeight * ratio));
-      canvas.getContext('2d')!.drawImage(probe, 0, 0, canvas.width, canvas.height);
+    const host = ref.current!;
+    if (!enabled || !image) { host.replaceChildren(); return; }
+    return loadPoster(image, 480, canvas => {
       const blur = Math.round(Math.min(28, Math.max(3, Math.max(innerWidth, innerHeight) * 1.24 / Math.max(canvas.width, canvas.height) * .9)));
-      setLayers(old => [...old.filter(layer => layer.image !== image).slice(-1), { src: canvas.toDataURL('image/jpeg', .86), key, image, blur }]);
-    };
-    probe.src = image;
+      canvas.className = 'ambient-layer';
+      canvas.style.setProperty('--ambient-blur', blur + 'px');
+      host.append(canvas);
+      if (host.childElementCount > 2) host.firstElementChild!.remove();
+    });
   }, [image, enabled]);
   return <div className={`ambient ${enabled ? '' : 'off'}`} aria-hidden="true">
-    {enabled && layers.map(layer => <div key={layer.key} className="ambient-layer" style={{ backgroundImage: `url("${layer.src}")`, '--ambient-blur': `${layer.blur}px` } as React.CSSProperties}/>)}
+    <div ref={ref}/>
     <div className="ambient-wash"/>
     <div className="ambient-grain"/>
   </div>;
 }
 
-/** 图片加载完成后淡入，加载期间显示流光骨架 */
-export function FadeImage({ src, alt, className = '' }: { src: string; alt: string; className?: string }) {
-  const [loaded, setLoaded] = useState(false);
-  useEffect(() => setLoaded(false), [src]);
-  return <img className={`fade-image ${loaded ? 'loaded' : ''} ${className}`} src={src} alt={alt} loading="lazy" draggable="false"
-    onLoad={() => setLoaded(true)} onError={() => setLoaded(true)}/>;
+export const animatedCover = (src: string) => /\.(gif|webp|apng)$/i.test(src);
+
+/** 仅在鼠标停留的卡片播放原始动图。离开后移除图片，避免整屏持续解码和合成。 */
+function MotionCover({ src, alt, playing }: { src: string; alt: string; playing: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => loadPoster(src, 640, canvas => {
+    canvas.className = 'fade-image loaded';
+    ref.current!.replaceChildren(canvas);
+  }), [src]);
+  return <span className="motion-cover" role="img" aria-label={alt}>
+    <span ref={ref} hidden={playing}/>
+    {playing && <img className="fade-image loaded" src={src} decoding="async" alt="" draggable="false"/>}
+  </span>;
+}
+
+/** 图片加载完成后淡入。 */
+export function FadeImage({ src, alt, playing }: { src: string; alt: string; playing: boolean }) {
+  const [loaded, setLoaded] = useState('');
+  if (!src) return null;
+  if (animatedCover(src)) return <MotionCover key={src} src={src} alt={alt} playing={playing}/>;
+  return <img className={`fade-image ${loaded === src ? 'loaded' : ''}`} src={src} alt={alt} decoding="async" draggable="false"
+    onLoad={() => setLoaded(src)} onError={() => setLoaded(src)}/>;
 }

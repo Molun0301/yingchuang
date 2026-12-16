@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+from functools import lru_cache
 from itertools import chain
 import gzip
 import json
@@ -9,6 +10,7 @@ import math
 import os
 from pathlib import Path, PurePosixPath
 import random
+import re
 import shutil
 import struct
 import tempfile
@@ -39,6 +41,50 @@ def as_albedo(image, texture_format):
         result.putalpha(image.getchannel("R"))
         return result
     return image
+
+
+def effect_json(text):
+    # 引擎的流体模拟等内置清单允许末项后带逗号。
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return json.loads(re.sub(r",\s*([}\]])",r"\1",text))
+
+
+@lru_cache(maxsize=8)
+def effect_dependencies(root):
+    """每个引擎目录只建一次索引，特效名和着色器名经常不同。"""
+    paths = {}
+    for manifest in (root/"effects").glob("*/effect.json"):
+        try:
+            if not manifest.resolve().is_relative_to(root) or manifest.stat().st_size > 1024*1024:
+                continue
+            data = effect_json(manifest.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data,dict) or not isinstance(data.get("dependencies"),list):
+            continue
+        for name in data["dependencies"]:
+            if not isinstance(name,str):
+                continue
+            parts = PurePosixPath(name.replace("\\","/"))
+            if parts.parts[:2] in (("materials","effects"),("shaders","effects")) and ".." not in parts.parts and ":" not in name:
+                paths[parts.as_posix().lower()] = manifest.parent/parts
+    return paths
+
+
+def engine_file(roots, parts):
+    for directory in roots:
+        root = directory.resolve()
+        file = (root / parts).resolve()
+        if not file.is_file() and parts.parts[:2] in (("materials","effects"),("shaders","effects")):
+            nested = effect_dependencies(root).get(parts.as_posix().lower())
+            if nested is None:
+                continue
+            file = nested.resolve()
+        if file.is_relative_to(root) and file.is_file() and file.stat().st_size <= 128*1024*1024:
+            return file
+    return None
 
 
 class SceneAssets:
@@ -72,11 +118,7 @@ class SceneAssets:
         parts = PurePosixPath(path.replace("\\", "/"))
         if parts.is_absolute() or ".." in parts.parts or ":" in path:
             raise ValueError("引擎内置资源路径无效")
-        for root in self.engine_roots:
-            file = (root / parts).resolve()
-            if file.is_relative_to(root.resolve()) and file.is_file() and file.stat().st_size <= 128*1024*1024:
-                return file
-        return None
+        return engine_file(self.engine_roots, parts)
 
     def builtin(self, path):
         file = self.builtin_file(path)
@@ -114,11 +156,17 @@ class SceneAssets:
             data = self.package.read(path)
         else:
             data = self.builtin(path)
+            if data is None and path.startswith("materials/effects/") and path.endswith(".tex"):
+                data = self.builtin(path[:-4]+".png")
         self.textures[path] = data
         return data
 
     def is_video(self, name):
-        data = self.texture_bytes(name)
+        path = self.texture_path(name)
+        if not path.lower().endswith(".tex"):
+            return False
+        # 规划只需格式与标志位，避免把整张纹理或整段视频读入缓存。
+        data = self.package.prefix(path,26) if hasattr(self.package,"prefix") else self.texture_bytes(name)
         return bool(data and len(data)>=26 and data.startswith(b"TEXV0005\0TEXI0001\0")
                     and struct.unpack_from("<I",data,22)[0]&32)
 
@@ -571,6 +619,8 @@ def render_layer(assets, layer, obj, specs, grade, notes, key, surface_budget=No
 
 
 def baked_is_static(record):
+    if record["count"] == 1:
+        return True
     frame_bytes = record["width"]*record["height"]*4
     pixel_limit = max(16,record["width"]*record["height"]*.0005)
     with gzip.open(Path(record["dir"])/"frames.rgba.gz","rb") as source:
@@ -642,7 +692,7 @@ def build_motion_scene(package, scene, properties, layers, worlds, stage, decode
     pending_baked=sum(not static for static in baked_static.values())
     grade=(0,0)
     for obj in objects:
-        if obj.get("image")!="models/util/fullscreenlayer.json" or worlds.get(obj["id"]) is None:
+        if obj.get("image")!="models/util/fullscreenlayer.json" or worlds.get(obj["id"]) is None or str(obj["id"]) in baked:
             continue
         for name,spec in effects_for(obj,properties):
             if name=="color_grading":

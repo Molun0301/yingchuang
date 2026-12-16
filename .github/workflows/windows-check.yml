@@ -32,6 +32,9 @@ jobs:
       - run: node tests/窗口验收.cjs
         env:
           YINGCHUANG_PACKAGED_APP: release/windows-test/win-unpacked/映窗.exe
+      - run: node tests/壁纸库窗口.cjs
+        env:
+          YINGCHUANG_PACKAGED_APP: release/windows-test/win-unpacked/映窗.exe
       - uses: actions/upload-artifact@v4
         if: always()
         with:

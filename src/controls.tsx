@@ -12,7 +12,7 @@ export function ColorWell({label,value,onChange}:{label:string;value:string;onCh
 
 export function Slider({label,value,min,max,step=1,onChange,suffix='',digits=0}:{label:string;value:number;min:number;max:number;step?:number;onChange:(v:number)=>void;suffix?:string;digits?:number}){
   return <label className="slider-field"><span className="field-heading"><span>{label}</span><span className="number-field"><input aria-label={`${label}数值`} type="number" value={Number(value.toFixed(digits))} min={min} max={max} step={step} onChange={e=>{if(e.target.value!=='')onChange(Math.max(min,Math.min(max,Number(e.target.value))));}}/>{suffix}</span></span>
-    <input aria-label={label} type="range" value={value} min={min} max={max} step={step} style={{'--range':`${(value-min)/(max-min)*100}%`} as React.CSSProperties} onChange={e=>onChange(Number(e.target.value))}/></label>;
+    <input aria-label={label} type="range" value={value} min={min} max={max} step={step} disabled={min===max} style={{'--range':`${max===min?0:(value-min)/(max-min)*100}%`} as React.CSSProperties} onChange={e=>onChange(Number(e.target.value))}/></label>;
 }
 export function Toggle({label,checked,onChange,hideLabel=false}:{label:string;checked:boolean;onChange:(value:boolean)=>void;hideLabel?:boolean}){
   return <label className="toggle-field"><span className={hideLabel?'sr-only':''}>{label}</span><input type="checkbox" role="switch" checked={checked} onChange={e=>onChange(e.target.checked)}/><span className="switch-track"/></label>;

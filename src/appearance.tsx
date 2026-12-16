@@ -40,6 +40,12 @@ export function useApplyAppearance(appearance: Appearance) {
       frame = 0;
       if (!current) return;
       const box = current.getBoundingClientRect();
+      // 高光只落在边框上。指针离四边都超过光斑半径时，不必给整个编辑器重算样式。
+      if (Math.min(x - box.left, y - box.top, box.right - x, box.bottom - y) > 90) {
+        current.style.removeProperty('--pointer-x');
+        current.style.removeProperty('--pointer-y');
+        return;
+      }
       current.style.setProperty('--pointer-x', `${Math.round(x - box.left)}px`);
       current.style.setProperty('--pointer-y', `${Math.round(y - box.top)}px`);
     };
@@ -94,11 +100,12 @@ function displacementMap(width: number, height: number, radius: number, bezel: n
       const px = x + 0.5 - width / 2, py = y + 0.5 - height / 2;
       const qx = Math.abs(px) - (width / 2 - r), qy = Math.abs(py) - (height / 2 - r);
       const ox = Math.max(qx, 0), oy = Math.max(qy, 0);
-      const inside = -(Math.hypot(ox, oy) + Math.min(Math.max(qx, qy), 0) - r);
+      const length = ox && oy ? Math.hypot(ox, oy) : ox || oy;
+      const inside = r - length - Math.min(Math.max(qx, qy), 0);
       let nx = 0, ny = 0, strength = 0;
       if (inside >= 0 && inside < bezel) {
         strength = profile(inside / bezel);
-        if (ox > 0 || oy > 0) { const length = Math.hypot(ox, oy) || 1; nx = ox / length * Math.sign(px); ny = oy / length * Math.sign(py); }
+        if (length) { nx = ox / length * Math.sign(px); ny = oy / length * Math.sign(py); }
         else if (qx > qy) nx = Math.sign(px); else ny = Math.sign(py);
       }
       const index = (y * width + x) * 4;

@@ -228,7 +228,37 @@ index 783c0c3..1cdf0db 100644
          const t = entry.fbo ? entry : { tex: entry.glTex || whiteTex, width: entry.width || 1, height: entry.height || 1 };
          gl.activeTexture(gl.TEXTURE0 + ti);
          gl.bindTexture(gl.TEXTURE_2D, t.tex);
-@@ -29992,13 +29999,26 @@ function mountScene(rt, cfg) {
+@@ -29667,13 +29674,17 @@ function mountScene(rt, cfg) {
+       const preloadSamplerDefaults = async (effect) => {
+-        for (const mp of effect.materialPasses || []) {
++        for (const [pass, mp] of (effect.materialPasses || []).entries()) {
+           if (!mp.shader) continue;
++          // 未在实例覆盖的纹理取材质默认值，水波、折射等法线贴图依赖这些槽。
++          for (const [slot, name] of (mp.textures || []).entries()) {
++            if (effect.passes?.[pass]?.textures?.[slot] != null) continue;
++            if (typeof name !== "string" || !name || name.startsWith("util/") || name.startsWith("_rt_")) continue;
++            if (!textures2.has(name)) await loadTex(name);
++          }
+           for (const stage of ["frag", "vert"]) {
+             const bytes = await readAsset(`shaders/${mp.shader}.${stage}`);
+             if (!bytes) continue;
+             const src = readText(bytes);
+-            SAMPLER_DEFAULT_RE.lastIndex = 0;
+-            let m;
+-            while ((m = SAMPLER_DEFAULT_RE.exec(src)) !== null) {
++            for (const m of src.matchAll(SAMPLER_DEFAULT_RE)) {
+               const name = m[1];
+               if (!name || name.startsWith("util/") || name.startsWith("_rt_")) continue;
+               if (textures2.has(name)) continue;
+@@ -29940,6 +29951,7 @@ function mountScene(rt, cfg) {
+                   }
+                 }
+               }
++              texJobs.push(preloadSamplerDefaults(e));
+             }
+           } catch (e) {
+             console.warn(`文字层效果 ${layer.name} 解析失败: ${e.message}`);
+@@ -29992,13 +30004,26 @@ function mountScene(rt, cfg) {
          `resources R=${resScaleBase}${resScaleNormal !== resScaleBase ? ` (normal R=${resScaleNormal})` : ""} tex=${mem.texCount} gpu≈${(mem.gpuUploaded / 1e6).toFixed(1)}MB cpuDecoded=${(mem.cpuDecoded / 1e6).toFixed(1)}MB released=${(mem.cpuReleased / 1e6).toFixed(1)}MB scaled=${mem.scaled.length}` + (mem.scaled.length ? ` 例: ${mem.scaled.slice(0, 3).map((x) => `${x.name}(${x.how} ${x.from}→${x.to})`).join(" ")}` : "") + (mem.framesScaled.length ? ` 帧图集缩放: ${mem.framesScaled.slice(0, 3).join(" ")}` : ""),
          "info"
        );
@@ -262,7 +292,7 @@ index 783c0c3..1cdf0db 100644
        const particleSystems = [];
        const particleDirty = [];
        const particleSystemsByLayer = /* @__PURE__ */ new Map();
-@@ -32314,6 +32334,7 @@ function mountScene(rt, cfg) {
+@@ -32314,6 +32339,7 @@ function mountScene(rt, cfg) {
          if (disposed || rt.paused && !forced) return;
          tickOcclusion(rt, now);
          if (disposed || !forced && (rt.paused || rt.occlusion?.band === "pause")) return;
@@ -270,7 +300,7 @@ index 783c0c3..1cdf0db 100644
          const occlBand = rt.occlusion?.band;
          const baseFps = rt.cfg.sceneFps || 60;
          const fps = occlusionFpsCap(occlBand, occlusionCfgOf(rt), baseFps);
-@@ -32605,7 +32626,7 @@ function mountScene(rt, cfg) {
+@@ -32605,7 +32631,7 @@ function mountScene(rt, cfg) {
              if (typeof out === "number" && Number.isFinite(out)) run.write(out);
              else if (Array.isArray(out) && Number.isFinite(out[0])) run.write(out[0]);
            }
@@ -279,7 +309,7 @@ index 783c0c3..1cdf0db 100644
            if (todSec !== lastTodSec) {
              lastTodSec = todSec;
              const d = /* @__PURE__ */ new Date();
-@@ -33408,6 +33429,7 @@ function mountScene(rt, cfg) {
+@@ -33408,6 +33434,7 @@ function mountScene(rt, cfg) {
          for (const k of [...animEventSinks.keys()]) if (ids.has(k?.id)) animEventSinks.delete(k);
        };
        editorImpl = {
@@ -287,7 +317,7 @@ index 783c0c3..1cdf0db 100644
          get time() {
            return currentTime();
          },
-@@ -35200,6 +35222,9 @@ function createScene(el, options) {
+@@ -35200,6 +35227,9 @@ function createScene(el, options) {
      get paused() {
        return !!rt.paused;
      },

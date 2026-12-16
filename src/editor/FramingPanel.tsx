@@ -3,15 +3,15 @@ import { useState } from 'react';
 import { Check, ChevronRight, Plus, X } from 'lucide-react';
 import { DecorationPanel } from "./DecorationPanel";
 import { GradeControls } from "./GradeControls";
-import type { Project, Template } from '../types';
+import type { Project, Template, Device } from '../types';
 import { ResetButton, Slider, Toggle } from '../controls';
 import { Select } from '../Select';
 import { TemplateThumbnail } from '../TemplateThumbnail';
 
-type Props = { features?:import('../types').SceneFeatures; themeId:string; onInteract:(value:boolean)=>void; project: Project; update: (change: (project: Project) => void, key?: string) => void; templates: Template[];
+type Props = { device: Device; features?:import('../types').SceneFeatures; themeId:string; onInteract:(value:boolean)=>void; project: Project; update: (change: (project: Project) => void, key?: string) => void; templates: Template[];
   lightPreview: boolean; onLightPreview: (on:boolean) => void; layered: boolean; onError: (error:Error)=>void; compare: (raw:boolean) => void; onPreviewTemplate: (template: Template | null) => void; onApplyTemplate: (template: Template) => void; onSaveTemplate: (name: string) => Promise<void> };
 
-export function FramingPanel({ features, themeId, onInteract, lightPreview, onLightPreview, project, update, templates, compare, onError, layered, onPreviewTemplate, onApplyTemplate, onSaveTemplate }: Props) {
+export function FramingPanel({ device, features, themeId, onInteract, lightPreview, onLightPreview, project, update, templates, compare, onError, layered, onPreviewTemplate, onApplyTemplate, onSaveTemplate }: Props) {
   const [naming, setNaming] = useState(false), [name, setName] = useState('');
   return <>
     <div className="inspector-section"><div className="section-title">取景<ResetButton label="重置取景" onClick={() => update(p => { p.framing.scale = 1.06; p.framing.x = .5; p.framing.y = .5; })}/></div>
@@ -37,7 +37,7 @@ export function FramingPanel({ features, themeId, onInteract, lightPreview, onLi
     <div className="inspector-section"><div className="section-title">排版模板</div>
       <div className="template-picker" onMouseLeave={() => onPreviewTemplate(null)}>
         {templates.map(template => <button key={template.id} className="template-chip" title={`套用“${template.name}”`} onMouseEnter={() => onPreviewTemplate(template)} onFocus={() => onPreviewTemplate(template)} onBlur={() => onPreviewTemplate(null)}
-          onClick={() => { onPreviewTemplate(null); onApplyTemplate(template); }}><TemplateThumbnail template={template} compact/><span>{template.name}</span></button>)}
+          onClick={() => { onPreviewTemplate(null); onApplyTemplate(template); }}><TemplateThumbnail device={device} template={template} compact/><span>{template.name}</span></button>)}
       </div>
       {naming ? <form className="template-name" onSubmit={async e => { e.preventDefault(); await onSaveTemplate(name.trim() || '我的排版'); setNaming(false); setName(''); }}>
         <input autoFocus aria-label="模板名称" placeholder="模板名称" value={name} onChange={e => setName(e.target.value)}/>

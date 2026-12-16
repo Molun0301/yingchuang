@@ -14,7 +14,7 @@ function mainFunctions(context){
   const code=section('const BAKE=', '/**\n   * 逐层烘焙')+section('function withBaked(', '/** 观察与查色表')+
     section('async function bakeLayers(', '/**\n   * 按图层缓存')+
     section('async function cachedGroup(', '/** 原始帧');
-  return vm.runInNewContext(code+'\n({bakeLayers,cachedGroup,withBaked})',context);
+  return vm.runInNewContext(code+'\n({bakeLayers,cachedGroup,withBaked})',{...context,...require('../desktop/concurrency.cjs')});
 }
 
 test('主进程烘焙接线：曲线参考场景、合并成员状态、调色顺序与变体编号一致',async()=>{
@@ -30,7 +30,7 @@ test('主进程烘焙接线：曲线参考场景、合并成员状态、调色�
     {targets:[{id:2}],adjust:adjustments},{targets:[{id:2},{id:3}],adjust:adjustments}];
   let measurements,baking,planning;
   const functions=mainFunctions({path,createHash:require('node:crypto').createHash,sceneState,frameScene,
-    userData:'/测试缓存',os:{cpus:()=>Array(8).fill({})},rendererUrl:()=>'/渲染页',liveTheme:()=>({key:'主题'}),
+    userData:'/测试缓存',os:{cpus:()=>Array(8).fill({}),freemem:()=>2**32},rendererUrl:()=>'/渲染页',liveTheme:()=>({key:'主题'}),
     inspect:async()=>({sourceSize:[100,80],scriptInput:{scene:original}}),
     livePatch:async()=>({hidden:[],layers:{},fonts:{}}),
     observationJob:async()=>({mode:'lut',patch:{hidden:[],transparent:false},full:{width:320,height:256}}),
@@ -70,7 +70,7 @@ async function bakingCase({objects,sceneAt=()=>({objects}),minutes=[0,720],adjus
   const project={properties:{},layers:{},framing:{scale:1,x:.5,y:.5},motion:{amount:0,vertical:0}},device={width:100,height:80};
   const variants={scenes:minutes.map(sceneAt),minutes,curves:{},objects:Object.fromEntries(targets.map(({id})=>[id,minutes.map((minute,scene)=>({minute,scene,alpha:[[0,1],[1440,1]]}))]))};
   const functions=mainFunctions({path,createHash:require('node:crypto').createHash,sceneState,frameScene,
-    userData:'/测试缓存',os:{cpus:()=>Array(8).fill({})},rendererUrl:()=>'/渲染页',liveTheme:()=>({key:'主题'}),
+    userData:'/测试缓存',os:{cpus:()=>Array(8).fill({}),freemem:()=>2**32},rendererUrl:()=>'/渲染页',liveTheme:()=>({key:'主题'}),
     inspect:async()=>({sourceSize:[100,80],scriptInput:{scene:original},daytimeLayerIds}),
     livePatch:async()=>({hidden:[],layers:{},fonts:{}}),
     observationJob:async()=>({mode:'lut',patch:{hidden:[],transparent:false}}),

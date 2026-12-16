@@ -7,6 +7,7 @@ const { randomUUID, createHash } = require('node:crypto');
 const { evaluateScene, sceneEvaluator, scriptInput, sceneState } = require('./scenescript.cjs');
 const { frameScene, recordSize } = require('./framing.cjs');
 const { planTimeVariants, localMinute } = require('./timevariants.cjs');
+const { mapLimit } = require('./concurrency.cjs');
 const { fullAvailable } = require('./library.cjs');
 const { model } = require('./projects.cjs');
 
@@ -30,9 +31,17 @@ function createPipeline({ userData, workers, resources, liveTheme, recorder, des
   }
 
   async function inspect(theme,device=currentDevice()) {
-    if (!inspections.has(theme.id)) inspections.set(theme.id,worker({operation:'inspect',theme,project:model.create({properties:theme.propertyValues}),device}));
-    const pending=inspections.get(theme.id);
-    try { return await pending; }
+    // 详情包含完整原始场景与脚本，只保留最近浏览的少数工程。并发打开同一张复用请求。
+    let pending=inspections.get(theme.id);
+    if (pending) inspections.delete(theme.id);
+    else pending=worker({operation:'inspect',theme,detectFeatures:!theme.features,project:model.create({properties:theme.propertyValues}),device});
+    inspections.set(theme.id,pending);
+    if(inspections.size>12)inspections.delete(inspections.keys().next().value);
+    try {
+      const result=await pending;
+      if(result.detectedFeatures)theme.features ??= result.detectedFeatures;
+      return result;
+    }
     catch(error) { if(inspections.get(theme.id)===pending)inspections.delete(theme.id);throw error; }
   }
   async function withScripts(theme,project,signal) {
@@ -138,16 +147,18 @@ function createPipeline({ userData, workers, resources, liveTheme, recorder, des
   // 逐层烘焙：每秒十五帧观察最多十二秒，检出周期后独立定时；未检出时沿用四秒与半秒淡化。
   // version 随烘焙算法变化递增，使旧缓存失效。
   // 十二秒观察为最长十一秒的候选留出至少一秒复核；完整帧缓存仍只有四秒加淡化。
-  const BAKE={fps:15,seconds:4,maxSeconds:12,fade:.5,warmup:1,version:12};
+  const BAKE={fps:15,seconds:4,maxSeconds:12,fade:.5,warmup:1,version:13};
   async function looseAssetVersions(folder) {
     const generated=['cache','jobs','builds'].map(name=>path.join(userData,name));
     const entries=await fs.readdir(folder,{recursive:true,withFileTypes:true});
     const files=entries.filter(entry=>!entry.isDirectory()).map(entry=>path.join(entry.parentPath,entry.name))
       .filter(file=>!generated.some(directory=>file.startsWith(directory+path.sep))).sort();
-    return Promise.all(files.map(async file=>{
+    const versions=await mapLimit(files,8,async file=>{
       const stat=await fs.lstat(file);
       return [path.relative(folder,file),stat.size,stat.mtimeMs];
-    }));
+    });
+    // 目录清单只散列一次，不让每个图层都重复序列化整个工程。
+    return createHash('sha256').update(JSON.stringify(versions)).digest('hex');
   }
   /**
    * 逐层烘焙。不随时段变化的图层按当前时刻渲染；随时段变化的图层在各状态的代表时刻分别渲染。
@@ -169,9 +180,11 @@ function createPipeline({ userData, workers, resources, liveTheme, recorder, des
         members:Object.fromEntries(scenePlan.targets.filter(t=>t.members).map(t=>[t.id,t.members])),resolved:scenes[index],adjust:scenePlan.adjust});
     });
     const adjust={luts:{},layers:{},hidden:[]},tasks=[],measurements=[],states=new Map();
-    const base=await observationJob(theme,project,'lut'),detail=await inspect(theme);
+    const detail=await inspect(theme);
+    let base;
     const original=new Map(detail.scriptInput.scene.objects.map(object=>[object.id,object])),daytime=new Set(detail.daytimeLayerIds);
     for(const group of groups){
+      if(!group.adjust.length)continue;
       const order=new Map(group.resolved.objects.map((object,i)=>[object.id,i]));
       const objects=new Map(group.resolved.objects.map(object=>[object.id,object])),targets=[],taskKey=`lut@${group.minute??'now'}`;
       group.adjust.sort((a,b)=>order.get(a.id)-order.get(b.id));
@@ -191,6 +204,7 @@ function createPipeline({ userData, workers, resources, liveTheme, recorder, des
         measurements.push({...layerStates.get(signature),group,layer,below});
       }
       if(targets.length){
+        base??=await observationJob(theme,project,'lut');
         const patch={...base.patch,keep:targets,state:sceneState(detail.scriptInput.scene,group.resolved,targets)};
         tasks.push({key:taskKey,job:{...base,patch,minute:group.minute,lut:{size:9,targets}}});
       }
@@ -235,8 +249,11 @@ function createPipeline({ userData, workers, resources, liveTheme, recorder, des
       const pending=prepared.filter(entry=>entry.missing.length);
       const total=prepared.reduce((sum,entry)=>sum+entry.group.targets.length,0),cached=total-pending.reduce((sum,entry)=>sum+entry.missing.length,0);
       if(pending.length){
-        // 各时段状态缺少的图层一起分给多个窗口并行渲染，窗口数按处理器核数决定。
-        const windows=Math.min(8,Math.max(2,Math.floor(os.cpus().length/4)));
+        // 每个窗口独立保留原始帧和中间缓冲。高分辨率时按可用内存收紧并发。
+        const {full,frames}=pending[0].job;
+        const bytesPerWindow=full.width*full.height*4*(frames+12);
+        const memoryLimit=Math.max(1,Math.floor(os.freemem()*.25/bytesPerWindow));
+        const windows=Math.min(memoryLimit,8,Math.max(2,Math.floor(os.cpus().length/4)));
         const cache=path.join(userData,'cache');
         await fs.mkdir(path.join(cache,'bakes'),{recursive:true});
         const staging=await fs.mkdtemp(path.join(cache,'bake-'));
@@ -296,7 +313,7 @@ function createPipeline({ userData, workers, resources, liveTheme, recorder, des
       const together=[id,...(group.members[id]||[])];
       const content=objects.size?sources(together).map(chain):project.properties;
       const minute=together.some(member=>chain(member).some(object=>daytime.has(object.id))||scriptReadsTime(original.get(member)))?group.minute:undefined;
-      dirs[id]=path.join(bakes,createHash('sha256').update(JSON.stringify([theme.id,stat.mtimeMs,stat.size,full,BAKE,layerPeriod,minute,content,together.map(member=>patch.layers[member]),patch.fonts,...(patch.manualXray?["manualXray"]:[]),...(assetVersions?[assetVersions]:[])])).digest('hex').slice(0,24));
+      dirs[id]=path.join(bakes,createHash('sha256').update(JSON.stringify([theme.id,stat.mtimeMs,stat.size,theme.engineRoots,full,BAKE,layerPeriod,minute,content,together.map(member=>patch.layers[member]),patch.fonts,...(patch.manualXray?["manualXray"]:[]),...(assetVersions?[assetVersions]:[])])).digest('hex').slice(0,24));
       try{result[id]=JSON.parse(await fs.readFile(path.join(dirs[id],'baked.json'),'utf8'));await fs.utimes(dirs[id],new Date(),new Date());}
       catch{missing.push(id);}
     }
@@ -313,13 +330,13 @@ function createPipeline({ userData, workers, resources, liveTheme, recorder, des
   function releaseBakes(dirs){for(const dir of dirs){const count=bakesInUse.get(dir)-1;if(count)bakesInUse.set(dir,count);else bakesInUse.delete(dir);}}
   async function pruneBakes(current) {
     const bakes=path.join(userData,'cache','bakes');
-    const entries=await Promise.all((await fs.readdir(bakes)).map(async name=>{
+    const entries=await mapLimit(await fs.readdir(bakes),8,async name=>{
       const folder=path.join(bakes,name);
       // 早期按整组保存的缓存（没有 baked.json）直接清除。
       const legacy=!(await fs.access(path.join(folder,'baked.json')).then(()=>true,()=>false));
       const size=await fs.stat(path.join(folder,'frames.rgba.gz')).then(info=>info.size,()=>0);
       return {folder,time:legacy?0:(await fs.stat(folder)).mtimeMs,size:legacy?Infinity:size};
-    }));
+    });
     let kept=0;
     for(const entry of entries.sort((a,b)=>b.time-a.time)){kept+=entry.size;if(kept>1.5e9&&!current.has(entry.folder)&&!bakesInUse.has(entry.folder))await fs.rm(entry.folder,{recursive:true,force:true});}
   }
@@ -376,16 +393,14 @@ function createPipeline({ userData, workers, resources, liveTheme, recorder, des
   return { inspect, withScripts, livePatch, exportMode, exportWallpaper, previewData, clearCaches };
 }
 
-function createPreview({ pipeline, runWorker, projects, currentDevice, notify }) {
-  let previewController, pendingMotion, prefetching;
-  const { inspect, withScripts, previewData }=pipeline;
+function createPreview({ pipeline, runWorker, currentDevice, notify }) {
+  let previewController, pendingMotion;
+  const { withScripts, previewData }=pipeline;
 
   function cancel() { pendingMotion=null;previewController?.abort(); }
   async function preview(theme, project, requestId) {
     cancel();
     const controller=previewController=new AbortController(),id=theme.id,device=currentDevice();
-    // 同一壁纸的悬停预取结束后直接读预览缓存。
-    if(prefetching?.id===id)await prefetching.done;
     const data=await runWorker({operation:'preview',theme,project,device},controller.signal,
       event=>notify('preview-progress',{id,...event}));
     if(controller.signal.aborted)throw new Error('已取消');
@@ -403,24 +418,10 @@ function createPreview({ pipeline, runWorker, projects, currentDevice, notify })
       .then(data=>{if(live())notify('preview-ready',{id,requestId,data:previewData(data)});})
       .catch(error=>{if(live())notify('preview-ready',{id,requestId,error:error.message});});
   }
-  function prefetch(theme) {
-    prefetching?.controller.abort();
-    if(!theme.available)return;
-    const controller=new AbortController(),device=currentDevice();
-    const done=(async()=>{
-      const project=await projects.forTheme(theme);
-      if(controller.signal.aborted)return;
-      const detail=await inspect(theme,device);
-      if(theme.type==='scene')await withScripts(theme,project,controller.signal);
-      else if(detail.renderable)await runWorker({operation:'preview',theme,project,device},controller.signal);
-    })().catch(()=>{});
-    prefetching={id:theme.id,controller,done};
-    return done;
-  }
   async function clock(theme, project) {
     const device=currentDevice();
     return previewData(await runWorker({operation:'clock',theme:await withScripts(theme,project),project,device}));
   }
-  return {preview,motion,prefetch,clock,cancel,close(){cancel();prefetching?.controller.abort();}};
+  return {preview,motion,clock,cancel,close:cancel};
 }
 module.exports = { createPipeline, createPreview };

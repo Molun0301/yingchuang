@@ -22,7 +22,7 @@ async function editor(t) {
   await fs.writeFile(path.join(folder, 'project.json'), JSON.stringify({ type: 'image', title, file: '原图.png',
     general: { properties: { label: { type: 'textinput', text: '自定义文字', value: '原值' } } } }));
   await fs.writeFile(file, JSON.stringify({ version: 2, settings: { roots: [folder], outputDirectory: path.join(root, '导出'),
-    update: { auto: false, seenVersion: '0.5.1' } } }));
+    update: { auto: false, seenVersion: require('../package.json').version } } }));
   const env = { ...process.env, YINGCHUANG_DATA_DIR: data };
   delete env.ELECTRON_RUN_AS_NODE;
   app = await _electron.launch({ executablePath: require('electron'), args: [path.join(__dirname, '..'), '--no-sandbox'], env });

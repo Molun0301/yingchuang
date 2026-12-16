@@ -63,13 +63,19 @@ async function setup() {
   const store=new Store(userData);
   const resources=createResources(dist);
   const workers=createWorkers({core,userData,packaged:app.isPackaged});
-  const currentDevice=()=>deviceById(store.data.settings.deviceId);
-  const library=createLibrary({store,resources,runWorker:workers.runWorker,onScan:()=>pipeline.clearCaches(),onChange:()=>notify('library-change',state())});
+  const currentDevice=()=>deviceById(store.data.settings.deviceId,store.data.settings);
+  const library=createLibrary({store,resources,runWorker:workers.runWorker,onScan:()=>pipeline.clearCaches(),
+    onChange:()=>notify('library-change',state()),onFeatures:patch=>notify('library-features',patch)});
   const pipeline=createPipeline({userData,workers,resources,liveTheme:library.liveTheme,recorder,desktopCapturer,currentDevice});
   const projects=new Projects(store,pipeline.inspect,workers.runWorker);
-  const previews=createPreview({pipeline,runWorker:workers.runWorker,projects,currentDevice,notify});
+  const previews=createPreview({pipeline,runWorker:workers.runWorker,currentDevice,notify});
   const builds=new Builds({store,userData,fileUrl:resources.fileUrl,notify:data=>notify('builds-change',data)});
-  const queue=new ConversionQueue((input,signal,progress)=>builds.run(input,signal,progress,pipeline.exportWallpaper),CONCURRENCY);
+  const queue=new ConversionQueue(async(input,signal,progress)=>{
+    const prepared=await projects.prepareExport(input,pipeline.exportMode,signal);
+    signal.throwIfAborted();
+    progress({mode:prepared.mode});
+    return builds.run(prepared,signal,progress,pipeline.exportWallpaper);
+  },CONCURRENCY);
   const state=createState({app,store,library,queue,builds}),getWindow=()=>window;
   queueFeedback({queue,getWindow,notify,Notification,focusWindow});
 
@@ -81,8 +87,8 @@ async function setup() {
   }
 
   stop=async()=>{
-    library.close();previews.close();queue.cancel();
-    await Promise.all([workers.shutdown(),queue.whenIdle()]);
+    previews.close();queue.cancel();
+    await Promise.all([library.close(),workers.shutdown(),queue.whenIdle()]);
   };
   recorder.installRecorderHandlers();
   resources.install(protocol,net);

@@ -10,7 +10,8 @@ const {Store}=require('../desktop/store.cjs');
   fs.mkdirSync(output,{recursive:true});
   // 每次从空数据目录开始，避免上次运行留下的设置（如已读版本）影响界面。
   const data=path.join(output,'数据');fs.rmSync(data,{recursive:true,force:true});const store=new Store(data);
-  store.data.settings.roots=[path.join(root,'test-results/窗口样例')];store.save();
+  store.data.settings.roots=[path.join(root,'test-results/窗口样例')];
+  store.data.settings.update={auto:false,seenVersion:require('../package.json').version};store.save();
   const packaged=process.env.YINGCHUANG_PACKAGED_APP;
   const app=await electron.launch({...(packaged?{executablePath:path.resolve(packaged)}:{}),args:[...(packaged?[]:[root]),'--force-device-scale-factor=1.5'],env:{...process.env,YINGCHUANG_DATA_DIR:data,
     YINGCHUANG_PYTHON:process.env.YINGCHUANG_PYTHON || (process.platform==='win32'?path.join(root,'runtime/win/python.exe'):path.join(root,'.venv/bin/python')),YINGCHUANG_DISABLE_GPU:process.platform==='win32'?'0':'1'}});
@@ -19,10 +20,21 @@ const {Store}=require('../desktop/store.cjs');
     const page=await app.firstWindow();page.on('pageerror',error=>errors.push(error.message));
     await page.getByPlaceholder('搜索壁纸').fill('窗口回归样例');
     await page.locator('.card-picture').waitFor();
+    await page.locator('.feature-chip').waitFor();
     assert.deepEqual(await page.locator('.feature-chip').allTextContents(),['X-ray']);
     await page.getByRole('tab',{name:/X-ray/}).click();
     await page.locator('.card-picture').click();
         await page.locator('canvas[data-scene-ready=true]').waitFor();
+    // 实时渲染页仍在播放时，静止的上层画布仅需刷新时钟。
+    const paints=await page.locator('canvas[data-scene-ready=true]').evaluate(async canvas=>{
+      const context=canvas.getContext('2d'),clear=context.clearRect;
+      let count=0;
+      context.clearRect=function(...args){count++;return clear.apply(this,args);};
+      try{await new Promise(resolve=>setTimeout(resolve,1100));return count;}
+      finally{context.clearRect=clear;}
+    });
+    console.log('静止时 1.1 秒内上层画布重绘次数',paints);
+    assert(paints<=6);
     await page.locator('.inspector-tabs').getByRole('tab',{name:'组件',exact:true}).click();
     const cycle=page.getByRole('switch',{name:'文字随时间变色'});
     await cycle.check();
@@ -76,7 +88,7 @@ const {Store}=require('../desktop/store.cjs');
     await manual.uncheck(); assert(!await period.isVisible());
     await page.locator('.inspector-tabs').getByRole('tab',{name:'画面',exact:true}).click();
     const input=page.getByRole('spinbutton',{name:'缩放数值',exact:true}),before=Number(await input.inputValue());
-    await page.locator('canvas').hover();await page.mouse.wheel(0,-160);assert(Number(await input.inputValue())>before);
+    await canvas.hover();await page.mouse.wheel(0,-160);assert(Number(await input.inputValue())>before);
     for(const [width,height] of [[1280,800],[960,640],[850,560]]){
       await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows()[0].setSize(...size),[width,height]);
       await page.waitForFunction(size=>innerWidth===size[0]&&innerHeight===size[1],[width,height]);

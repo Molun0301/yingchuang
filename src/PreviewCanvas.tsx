@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ClockRow, Device, Framing, Preview, Project, SceneLayer, SourceLayer, WidgetKey } from './types';
+import { frameScene } from './live/framing';
 import timevariants from '../desktop/timevariants.cjs';
 import widgets from '../core/组件绘制.cjs';
 import definitions from '../core/组件.json';
@@ -36,7 +37,7 @@ function cameraMask(device:Device):HTMLCanvasElement {
   const {x,ys,r}=device.camera;
   for(const y of ys){
     ctx.save();ctx.translate(x,y);
-    ctx.shadowColor='rgba(0,0,0,.55)';ctx.shadowBlur=8;ctx.shadowOffsetY=2;circle(r+1,'#111619');ctx.shadowColor='transparent';
+    ctx.shadowColor='rgba(0,0,0,.55)';ctx.shadowBlur=8;ctx.shadowOffsetY=2;circle(r,'#111619');ctx.shadowColor='transparent';
     const metal=ctx.createConicGradient(-Math.PI/2,0,0);
     for(const [at,color] of [[0,'#b7bec0'],[.07,'#4a5154'],[.19,'#171e22'],[.29,'#929b9e'],[.39,'#434b50'],[.51,'#c4cbcc'],[.60,'#596367'],[.73,'#1c2327'],[.84,'#9aa3a5'],[.93,'#515b60'],[1,'#b7bec0']] as const)metal.addColorStop(at,color);
     circle(r,metal);
@@ -66,13 +67,24 @@ function sample(points:number[][],ms:number):number[] {
   const f=b[0]===a[0]?0:(at-a[0])/(b[0]-a[0]);
   return a.slice(1).map((v,k)=>v+(b[k+1]-v)*f);
 }
-function frameFile(layer:SceneLayer,ms:number,tilt:number):string {
+/** 显示与导出相同的双帧过渡。非均匀关键帧用二分查找，避免长动画逐帧扫描。 */
+function frameAt(layer:SceneLayer, ms:number, tilt:number) {
   const seq=layer.sequence;
-  if(!seq?.frames.length)return layer.asset;
-  if(seq.mode==='tilt')return seq.frames[Math.round((clamp(tilt,-1,1)+1)*(seq.frames.length-1)/2)];
-  const at=ms%seq.period;
-  if(seq.times?.length){let i=seq.times.length-1;while(i>0&&seq.times[i]>at)i--;return seq.frames[i]||seq.frames[0];}
-  return seq.frames[Math.min(seq.frames.length-1,Math.floor(at/seq.period*seq.frames.length))];
+  if(!seq || seq.frames.length<2)return {file:layer.asset};
+  const {frames,period,times}=seq;
+  if(seq.mode==='tilt')return {file:frames[Math.round((clamp(tilt,-1,1)+1)*(frames.length-1)/2)]};
+  const at=ms%period;
+  let index=Math.floor(at/period*frames.length);
+  if(times?.length){
+    let lo=0,hi=frames.length;
+    while(lo+1<hi){const mid=(lo+hi)>>1;if(times[mid]<=at)lo=mid;else hi=mid;}
+    index=lo;
+  }
+  const file=frames[index];
+  if(!seq.blend)return {file};
+  const start=times?.[index]??Math.round(period*index/frames.length);
+  const end=times?.[index+1]??Math.round(period*(index+1)/frames.length);
+  return {file,next:frames[(index+1)%frames.length],amount:clamp((at-start)/Math.max(1,end-start))};
 }
 async function loadImages(root:string,files:string[]):Promise<Map<string,HTMLImageElement>> {
   const images=new Map<string,HTMLImageElement>();
@@ -101,7 +113,15 @@ function snap(box:Box,dx:number,dy:number,xs:number[],ys:number[]):{dx:number;dy
 
 export function PreviewCanvas(props:Props) {
   const canvas=useRef<HTMLCanvasElement>(null);
-  const current=useRef(props);current.current=props;
+  const invalidate=useRef<()=>void>(()=>{});
+  useEffect(()=>{invalidate.current();});
+  const layers=props.preview?.layers;
+  const dynamics=useMemo(()=>({
+    animated:layers?.some(l=>l.travel?.length||l.fade?.length||(l.sequence && l.sequence.frames.length>1 && l.sequence.mode!=='tilt')),
+    timed:layers?.some(l=>l.time || (l as CurveLayer).curve),
+    maximum:Math.max(1,...(layers||[]).map(l=>l.motion))
+  }),[layers]);
+  const current=useRef({...props,dynamics});current.current={...props,dynamics};
   const graphics=useRef(new Map<string,HTMLImageElement>()),glyphs=useRef(new Map<string,HTMLImageElement>());
   const boxes=useRef<Box[]>([]),pointer=useRef({x:0,y:0}),elapsed=useRef(0),motion=useRef({x:0,y:0}),guides=useRef<Guide[]>([]);
   const touch=useRef<{id:number;x:number;y:number}|null>(null);
@@ -111,7 +131,7 @@ export function PreviewCanvas(props:Props) {
   const marquee=useRef<{x:number;y:number;w:number;h:number}|null>(null);
   const [ready,setReady]=useState(false);
   const videos=useRef(new Map<string|number,HTMLVideoElement>()),loadedRoot=useRef(''),paintedRoot=useRef('');
-  const maskCache=useRef<{id:string;image:HTMLCanvasElement}|null>(null);
+  const maskCache=useRef<{device:Device;image:HTMLCanvasElement}|null>(null);
   const videoKey=JSON.stringify(props.preview?.layers.filter(l=>l.videoSource).map(l=>[l.id,l.videoSource]));
   const speed=Number(props.project.properties.__videoSpeed??1);
   const videoLoop=props.project.export.videoLoop;
@@ -119,12 +139,12 @@ export function PreviewCanvas(props:Props) {
     const elements=new Map<string|number,HTMLVideoElement>();
     for(const layer of props.preview?.layers||[]){
       if(!layer.videoSource)continue;
-      const element=document.createElement('video');element.muted=true;element.loop=current.current.project.export.videoLoop;element.preload='auto';element.src=layer.videoSource;
+      const element=document.createElement('video');element.onloadeddata=()=>invalidate.current();element.muted=true;element.loop=current.current.project.export.videoLoop;element.preload='auto';element.src=layer.videoSource;
       element.playbackRate=Number(current.current.project.properties.__videoSpeed??1)/(current.current.preview?.videoSpeed||1);
       if(current.current.playing)void element.play().catch(()=>{});elements.set(layer.id,element);
     }
     videos.current=elements;
-    return()=>{for(const element of elements.values()){element.pause();element.removeAttribute('src');element.load();}elements.clear();};
+    return()=>{for(const element of elements.values()){element.onloadeddata=null;element.pause();element.removeAttribute('src');element.load();}elements.clear();};
   },[videoKey]);
   useEffect(()=>{
     for(const element of videos.current.values()){
@@ -141,11 +161,11 @@ export function PreviewCanvas(props:Props) {
     void loadImages(preview.assetRoot,preview.layers.map(l=>l.asset)).then(async value=>{
       if(cancelled)return;
       graphics.current=value;loadedRoot.current=preview.assetRoot;setReady(true);elapsed.current=0;
-      const files=preview.layers.flatMap(l=>l.sequence?.frames||[]).filter(f=>!value.has(f));
+      const files=[...new Set(preview.layers.flatMap(l=>l.sequence?.frames||[]))].filter(f=>!value.has(f));
       // 第一帧绘制后再解码余下动画帧，避免长动画阻塞编辑。
       for(let i=0;i<files.length&&!cancelled;i+=6){
         const batch=await loadImages(preview.assetRoot,files.slice(i,i+6));
-        if(!cancelled)for(const [key,image]of batch)value.set(key,image);
+        if(!cancelled){for(const [key,image]of batch)value.set(key,image);invalidate.current();}
       }
     }).catch(error=>{if(!cancelled)current.current.onError(error.message);});
     return ()=>{cancelled=true;};
@@ -153,7 +173,7 @@ export function PreviewCanvas(props:Props) {
   useEffect(()=>{
     let cancelled=false;
     if(!props.preview?.clock){glyphs.current.clear();return;}
-    void loadImages(props.preview.clockRoot,props.preview.clock.assets).then(value=>{if(!cancelled)glyphs.current=value;}).catch(error=>{if(!cancelled)current.current.onError(error.message);});
+    void loadImages(props.preview.clockRoot,props.preview.clock.assets).then(value=>{if(!cancelled){glyphs.current=value;invalidate.current();}}).catch(error=>{if(!cancelled)current.current.onError(error.message);});
     return ()=>{cancelled=true;};
   },[props.preview?.clockRoot]);
   useEffect(()=>{
@@ -167,9 +187,13 @@ export function PreviewCanvas(props:Props) {
     node.addEventListener('wheel',wheel,{passive:false});return()=>node.removeEventListener('wheel',wheel);
   },[]);
   useEffect(()=>{
-    let token=0,last=0,lastPaint=0;
+    let token=0,last=0,lastPaint=0,clockTimer=0;
+    function schedule(){
+      clearTimeout(clockTimer);
+      if(!token)token=requestAnimationFrame(draw);
+    }
     function draw(now:number){
-      token=requestAnimationFrame(draw);
+      token=0;
       const {preview,project,device,playing,tilt,mask,selection,layers,sampling}=current.current;
       const node=canvas.current,ctx=node?.getContext('2d');
       if(!preview||!node||!ctx)return;
@@ -177,20 +201,28 @@ export function PreviewCanvas(props:Props) {
       const delta=last?Math.min(now-last,100):0;last=now;
       if(playing)elapsed.current+=delta;
       const paintFps=current.current.lightPreview?Math.min(24,project.motion.fps):project.motion.fps;
-      if(now-lastPaint<1000/Math.max(15,paintFps))return;const paintDelta=Math.min(100,now-lastPaint);lastPaint=now;
+      if(now-lastPaint+.5<1000/Math.max(15,paintFps)){schedule();return;}
+      const paintDelta=Math.min(100,now-lastPaint);lastPaint=now;
       if(node.width!==device.width)node.width=device.width;if(node.height!==device.height)node.height=device.height;
       const width=node.width,height=node.height,framing=project.framing;
       ctx.clearRect(0,0,width,height);if(!live){ctx.filter=current.current.gradeFilter || 'none';ctx.fillStyle=preview.background??'#111b2b';ctx.fillRect(0,0,width,height);ctx.filter='none';}
-      const maximum=Math.max(1,live?.motion??1,...preview.layers.map(l=>l.motion));
-      const ax=project.motion.amount*maximum,ay=ax*project.motion.vertical;
-      const scale=Math.max(width*(1+2*ax)/preview.width,height*(1+2*ay)/preview.height)*framing.scale;
-      const left=Math.min(-width*ax,Math.max(width-preview.width*scale+width*ax,(width-preview.width*scale)*framing.x));
-      const top=Math.min(-height*ay,Math.max(height-preview.height*scale+height*ay,(height-preview.height*scale)*framing.y));
+      const maximum=live?.layered ? live.motion??1 : current.current.dynamics.maximum;
+      const {left,top,scale}=frameScene(preview.width,preview.height,width,height,framing,project.motion.amount,project.motion.vertical,maximum);
       frame.current={left,top,scale};
       const target=tilt?pointer.current:{x:0,y:0};
       const smoothing=1-Math.pow(1-project.motion.smoothing,paintDelta/(1000/project.motion.fps));
       motion.current.x+=(target.x-motion.current.x)*smoothing;
       motion.current.y+=(target.y-motion.current.y)*smoothing;
+      const moving=Math.abs(target.x-motion.current.x)+Math.abs(target.y-motion.current.y)>.0001;
+      if(!moving){motion.current.x=target.x;motion.current.y=target.y;}
+      // 静态图、已暂停的动画和实时场景的上层仅在输入、资源或时间变化时重画。
+      const {animated,timed}=current.current.dynamics;
+      const videoPlaying=playing && [...videos.current.values()].some(v=>!v.paused&&!v.ended);
+      if((moving && smoothing>0) || (!live && playing && (animated || videoPlaying)))schedule();
+      else if(current.current.minute==null && (timed || (project.showWidgets && preview.clock))){
+        const tick=timed||project.widgets.some(w=>w.key==='time'&&w.seconds)||preview.clock?.rows.some(row=>row.segments?.some(seg=>seg.f==='s'))?1000:60000;
+        clockTimer=window.setTimeout(schedule,tick-Date.now()%tick);
+      }
       if(live){
         // 实时渲染层按同一取景公式定位。录制模式整幅位移，与导出的整幅视频一致；
         // 图层模式把倍数为 1 的位移换算成场景单位交给渲染页逐层移动（画面水平翻转时场景内方向相反）。
@@ -198,7 +230,7 @@ export function PreviewCanvas(props:Props) {
         const dx=motion.current.x*width*project.motion.amount,dy=motion.current.y*height*project.motion.amount*project.motion.vertical;
         if(live.layered)live.parallax?.((framing.flip?-dx:dx)/scale,dy/scale);
         if(liveFrame){
-          const k=node.clientWidth/width,ox=live.layered?0:dx,oy=live.layered?0:dy;
+          const k=node.getBoundingClientRect().width/width,ox=live.layered?0:dx,oy=live.layered?0:dy;
           const transform=`translate(${((left+ox)*k).toFixed(1)}px,${((top+oy)*k).toFixed(1)}px) scaleX(${framing.flip?-1:1})`;
           const box=`${(preview.width*scale*k).toFixed(1)}px ${(preview.height*scale*k).toFixed(1)}px ${transform}`;
           if(liveFrame.dataset.box!==box){liveFrame.dataset.box=box;liveFrame.style.width=(preview.width*scale*k).toFixed(1)+'px';liveFrame.style.height=(preview.height*scale*k).toFixed(1)+'px';liveFrame.style.transform=transform;}
@@ -207,12 +239,15 @@ export function PreviewCanvas(props:Props) {
       const moment=momentAt(current.current.minute),minute=moment.getHours()*60+moment.getMinutes()+moment.getSeconds()/60;
       for(const layer of live?[]:preview.layers){
         const video=videos.current.get(layer.id);
-        const image=video&&video.readyState>=2?video:graphics.current.get(frameFile(layer,elapsed.current,framing.flip?-motion.current.x:motion.current.x))||graphics.current.get(layer.asset);
+        const source=frameAt(layer,elapsed.current,framing.flip?-motion.current.x:motion.current.x);
+        const image=video&&video.readyState>=2?video:graphics.current.get(source.file)||graphics.current.get(layer.asset);
+        const next=!video&&source.next?graphics.current.get(source.next):null;
         if(!image)continue;
         const curve=(layer as CurveLayer).curve;
         const at=(key:keyof NonNullable<CurveLayer['curve']>,value:number)=>curve?.[key]?weightAt(curve[key],minute):value;
         const offset=layer.travel?.length?sample(layer.travel,elapsed.current):[0,0];
-        const alpha=(layer.fade?.length?sample(layer.fade,elapsed.current)[0]/255:1)*(layer.time?weightAt(layer.time,minute):1)*at('alpha',1);
+        const weight=(layer.time?weightAt(layer.time,minute):1)*at('alpha',1);
+        const alpha=(layer.fade?.length?sample(layer.fade,elapsed.current)[0]/255:1)*(video?Number(weight>.5):weight);
         if(alpha<=0)continue;
         ctx.save();ctx.globalAlpha=alpha;ctx.filter=current.current.gradeFilter || 'none';
         const x=layer.x+offset[0]+at('dx',0),y=layer.y+offset[1]+at('dy',0),rotation=layer.rotation+at('rot',0);
@@ -222,7 +257,10 @@ export function PreviewCanvas(props:Props) {
         if(framing.flip)ctx.scale(-1,1);
         // 平移已经定位图片中心，曲线缩放与旋转均绕该中心进行。
         ctx.scale(at('sx',1),at('sy',1));
-        ctx.drawImage(image,-layer.w*scale/2,-layer.h*scale/2,layer.w*scale,layer.h*scale);
+        const w=layer.w*scale,h=layer.h*scale;
+        if(next)ctx.globalAlpha=alpha*(1-(layer.sequence?.blend_out??0)*source.amount!);
+        ctx.drawImage(image,-w/2,-h/2,w,h);
+        if(next){ctx.globalAlpha=alpha*source.amount!;ctx.drawImage(next,-w/2,-h/2,w,h);}
         ctx.restore();
       }
       node.dataset.sampling=String(sampling);
@@ -252,7 +290,7 @@ export function PreviewCanvas(props:Props) {
           if(selection.includes(box.key)&&!tilt&&!layers){ctx.save();ctx.strokeStyle='rgba(255,255,255,.9)';ctx.lineWidth=1.5;ctx.setLineDash([5,4]);ctx.strokeRect(box.x-9,box.y-8,box.w+18,box.h+16);ctx.setLineDash([]);ctx.fillStyle='#ffffff';for(const dx of [-9,box.w+9])for(const dy of [-8,box.h+8]){ctx.beginPath();ctx.arc(box.x+dx,box.y+dy,3,0,Math.PI*2);ctx.fill();}ctx.restore();}
         }
       }
-      if(mask){if(maskCache.current?.id!==device.id)maskCache.current={id:device.id,image:cameraMask(device)};ctx.drawImage(maskCache.current.image,0,0);}
+      if(mask){if(maskCache.current?.device!==device)maskCache.current={device,image:cameraMask(device)};ctx.drawImage(maskCache.current.image,0,0);}
       if(marquee.current){const m=marquee.current;ctx.save();ctx.fillStyle='rgba(92,139,255,.14)';ctx.strokeStyle='rgba(92,139,255,.95)';ctx.lineWidth=1.2;ctx.fillRect(m.x,m.y,m.w,m.h);ctx.strokeRect(m.x,m.y,m.w,m.h);ctx.restore();}
       if(drag.current?.kind==='widgets'&&guides.current.length){
         ctx.save();ctx.strokeStyle='rgba(255,79,163,.95)';ctx.lineWidth=1.2;
@@ -266,7 +304,22 @@ export function PreviewCanvas(props:Props) {
       }
       if(live&&!live.ready&&paintedRoot.current){paintedRoot.current='';node.dataset.sceneReady='false';}
     }
-    token=requestAnimationFrame(draw);return ()=>cancelAnimationFrame(token);
+    const node=canvas.current!;
+    const observer=new ResizeObserver(schedule);
+    observer.observe(node);
+    const onPointerMove=()=>{if(current.current.tilt || drag.current) schedule();};
+    const events=['pointerdown','pointerup','pointercancel','lostpointercapture','pointerleave'];
+    for(const name of events)node.addEventListener(name,schedule);
+    node.addEventListener('pointermove',onPointerMove);
+    invalidate.current=schedule;
+    schedule();
+    return ()=>{
+      invalidate.current=()=>{};
+      observer.disconnect();
+      for(const name of events)node.removeEventListener(name,schedule);
+      node.removeEventListener('pointermove',onPointerMove);
+      clearTimeout(clockTimer);cancelAnimationFrame(token);
+    };
   },[]);
   /** 场景内的图层范围（0～1，左上为原点）换算到机型像素 */
   function layerBox(layer:SourceLayer|undefined,preview:Preview,flip:boolean){

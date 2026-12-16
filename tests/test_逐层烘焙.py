@@ -463,3 +463,49 @@ def test_baked_budget_sampling_preserves_uneven_source_intervals(scene_request,t
         assert faded<255 and base_alpha.get('loop')=='true'
         assert [(int(item.get('time')),int(item.get('value'))) for item in base_alpha]==[
             point for at,end in zip(times,times[1:]) for point in ((at,255),(end-1,faded))]+[(seq['period'],255)]
+
+
+def test_multiple_layers_with_matching_parallax_compose_once(scene_request):
+    scene=edit_scene(scene_request)
+    scene["objects"][1].pop("parallaxDepth")
+    scene["objects"].append({"id":5,"name":"折射","image":"models/util/projectlayer.json",
+                             "effects":[{"file":"effects/refraction/effect.json"}]})
+    save_scene(scene_request,scene)
+    plan=bridge.layer_plan(scene_request)
+    assert [(t["id"],t["members"]) for t in plan["targets"]]==[(5,[1,2,3])]
+    assert not plan["adjust"]
+    for varying in ([1],[3]):
+        plan=bridge.layer_plan({**scene_request,"varying":varying})
+        assert [t["id"] for t in plan["targets"]]==[1,2]
+
+
+def test_nested_engine_assets_and_project_override(scene_request,tmp_path):
+    engine=tmp_path/"assets"
+    scene_request["theme"]["engineRoots"]=[str(engine)]
+    fx=engine/"effects/waterripple"
+    deps=["materials/effects/波.json","shaders/effects/波.frag","materials/effects/波.png","../wrong"]
+    write_json(fx/"effect.json",{"dependencies":deps,"passes":[{"material":deps[0]}]})
+    write_json(fx/deps[0],{"passes":[{"shader":"effects/波"}]})
+    (fx/deps[1]).parent.mkdir(parents=True)
+    (fx/deps[1]).write_text("uniform float g_Daytime;",encoding="utf-8")
+    Image.new("RGB",(2,2),"blue").save(fx/deps[2])
+    assert bridge.inspect_theme(scene_request)["daytimeLayerIds"]==[2]
+    pkg=bridge.loaded_scene(scene_request["theme"],{})[0]
+    assets=motion.SceneAssets(pkg,None,bridge.converter.decode_tex)
+    assert assets.texture("effects/波").getpixel((0,0))==(0,0,255,255)
+    write_json(Path(scene_request["theme"]["source"]).parent/deps[0],{"passes":[{"shader":"other"}]})
+    assert bridge.inspect_theme(scene_request)["daytimeLayerIds"]==[]
+
+
+def test_layer_plan_reads_only_video_header(scene_request,monkeypatch):
+    folder=Path(scene_request["theme"]["source"]).parent
+    write_json(folder/"materials/picture.json",{"passes":[{"textures":["v"]}]})
+    (folder/"materials/v.tex").write_bytes(b"TEXV0005\0TEXI0001\0"+struct.pack("<ii",0,32)+b"0123456789")
+    original=Path.read_bytes
+    def read_bytes(file):
+        assert file.suffix!=".tex"
+        return original(file)
+    monkeypatch.setattr(Path,"read_bytes",read_bytes)
+    assert not bridge.layer_plan(scene_request)["targets"]
+    scene_request["project"]["export"]={"quality":"high"}
+    assert [t["id"] for t in bridge.layer_plan(scene_request)["targets"]]==[2]

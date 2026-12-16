@@ -1,6 +1,7 @@
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { existsSync } = require('node:fs');
+const { mapLimit } = require('./concurrency.cjs');
 const { randomUUID } = require('node:crypto');
 
 const BUILD_LIMIT = 2e9;
@@ -19,6 +20,7 @@ class Builds {
   constructor({store,userData,fileUrl,notify}) {
     this.store=store;this.root=path.join(userData,'builds');this.fileUrl=fileUrl;this.notify=notify;
     this.pending=new Map();this.writing=Promise.resolve();
+    this.sizes=new WeakMap();this.files=new WeakMap();
   }
 
   prepare({theme,device,outputDirectory}) {
@@ -64,19 +66,25 @@ class Builds {
       this.store.save();
       for(const item of previous)await fs.rm(item.folder,{recursive:true,force:true});
       await this.prune();
+      await this.readFiles();
       this.changed();
     });
   }
 
   async prune() {
-    const entries=[];
-    let total=0;
-    for(const {folder} of this.store.data.builds){
-      const stat=await fs.stat(folder).catch(error=>{if(error.code!=='ENOENT')throw error;});
-      if(!stat)continue;
-      const size=await folderSize(folder);
-      total+=size;entries.push({folder,time:stat.mtimeMs,size});
-    }
+    // 每次导出创建一个新目录。已发布的内容不再修改，命中时无需重新遍历所有图层文件。
+    const folders=await mapLimit(this.store.data.builds, 6, async record=>{
+      const {folder}=record;
+      const stat=await fs.stat(folder,{throwIfNoEntry:false});
+      if(!stat)return null;
+      const cached=this.sizes.get(record);
+      const size=cached?.time===stat.mtimeMs ? cached.size : await folderSize(folder);
+      const entry={folder,time:stat.mtimeMs,size};
+      this.sizes.set(record,entry);
+      return entry;
+    });
+    const entries=folders.filter(Boolean);
+    let total=entries.reduce((sum,entry)=>sum+entry.size,0);
     for(const entry of entries.sort((a,b)=>a.time-b.time)){
       if(total<=BUILD_LIMIT)break;
       await fs.rm(entry.folder,{recursive:true,force:true});
@@ -84,10 +92,24 @@ class Builds {
     }
   }
 
+  // 文件状态通过有界的异步读取更新。主窗口取状态时不再逐个同步访问导出盘。
+  async readFiles() {
+    const exists=file=>fs.access(file).then(()=>true,()=>false);
+    await mapLimit(this.store.data.builds, 6, async record=>{
+      const preview=path.join(record.folder,'preview.jpg');
+      const [hasPreview,fileExists,folderAvailable]=await Promise.all([
+        exists(preview),exists(record.file),exists(record.folder)
+      ]);
+      this.files.set(record,{preview:hasPreview?this.fileUrl(preview):'',fileExists,folderAvailable});
+    });
+  }
+
+  refresh() { return this.write(()=>this.readFiles()); }
+
   snapshot() {
-    return this.store.data.builds.map(({folder,...record})=>{
-      const preview=path.join(folder,'preview.jpg');
-      return {...record,preview:existsSync(preview)?this.fileUrl(preview):'',fileExists:existsSync(record.file),folderAvailable:existsSync(folder)};
+    return this.store.data.builds.map(item=>{
+      const {folder,...record}=item;
+      return {...record,...this.files.get(item)};
     });
   }
 

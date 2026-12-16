@@ -4,11 +4,25 @@ const {randomUUID} = require('node:crypto');
 const devices = require('./devices.json');
 const { fullAvailable } = require('./library.cjs');
 
-function deviceById(id) { return devices.find(item=>item.id===id)||devices[devices.length-1]; }
+function validCamera(device, camera) {
+  if (!Array.isArray(camera?.ys) || camera.ys.length !== 2) return false;
+  const {x, ys:[top,bottom], r} = camera;
+  return [x,top,bottom,r].every(Number.isFinite) && r >= 80 && x >= r && x+r <= Math.round(device.width*device.safeLeft)
+    && top >= r && bottom+r <= device.height && bottom-top >= 2*r;
+}
+
+function deviceById(id, settings) {
+  const device=devices.find(item=>item.id===id)||devices[devices.length-1];
+  const camera=settings?.cameras?.[device.id];
+  return validCamera(device,camera) ? {...device,camera} : device;
+}
+
+const configuredDevices=settings=>devices.map(device=>deviceById(device.id,settings));
 
 function createState({app,store,library,queue,builds}) {
   return ()=>({ ...store.snapshot(), themes:library.current.themes.map(library.publicTheme), roots:library.current.roots,
-    devices, queue:queue.snapshot(), builds:builds.snapshot(), platform:process.platform, version:app.getVersion() });
+    revision:library.current.revision,analyzing:library.current.analyzing,
+    devices:configuredDevices(store.data.settings), queue:queue.snapshot(), builds:builds.snapshot(), platform:process.platform, version:app.getVersion() });
 }
 
 function cleanAppearance(input) {
@@ -21,7 +35,7 @@ function installIpc({ipcMain,getWindow,dialog,shell,store,library,projects,resou
   const {themeById,publicTheme,liveTheme}=library;
   const {runWorker}=workers;
   const {fileUrl,rendererUrl}=resources;
-  const {inspect,livePatch,exportMode}=pipeline;
+  const {inspect,livePatch}=pipeline;
 
   function handle(name,callback) {
     handlers.set(name,callback);
@@ -34,14 +48,17 @@ function installIpc({ipcMain,getWindow,dialog,shell,store,library,projects,resou
     });
   }
 
-  async function scan() { await library.scan();return state(); }
+  async function scan(force=false) {
+    await Promise.all([library.scan(force),builds.refresh()]);
+    return state();
+  }
 
   handle('bootstrap',()=>library.scanned?state():scan());
-  handle('refresh',scan);
+  handle('refresh',()=>scan(true));
   handle('detail',async id=>{
     const theme=themeById(id);
     if(theme.preset?.missing||theme.missingFile)throw new Error(theme.reason);
-    const {scriptInput,...detail}=await inspect(theme);
+    const {scriptInput,detectedFeatures,...detail}=await inspect(theme);
     return {theme:publicTheme(theme),properties:theme.properties,detail,project:await projects.forTheme(theme),
       live:{theme:liveTheme(theme),renderer:rendererUrl(),available:fullAvailable(theme),sceneSize:theme.type==='scene'&&detail.sourceSize||[1920,1080]}};
   });
@@ -53,15 +70,19 @@ function installIpc({ipcMain,getWindow,dialog,shell,store,library,projects,resou
   handle('preview-motion',previews.motion);
   handle('cancel-preview',previews.cancel);
   handle('clock',(id,project)=>previews.clock(themeById(id),project));
-  handle('prefetch',id=>previews.prefetch(themeById(id)));
   handle('layer-thumbnails',async id=>{
     const theme=themeById(id);
     const {thumbnails}=await runWorker({operation:'layer-thumbnails',theme,project:await projects.forTheme(theme)});
     return Object.fromEntries(Object.entries(thumbnails).map(([layer,file])=>[layer,fileUrl(file)]));
   });
-  handle('favorite',id=>store.update(data=>{
-    themeById(id);data.favorites=data.favorites.includes(id)?data.favorites.filter(item=>item!==id):[...data.favorites,id];
-  }));
+  handle('favorite',id=>{
+    themeById(id);
+    const {favorites}=store.data;
+    const next=favorites.includes(id)?favorites.filter(item=>item!==id):[...favorites,id];
+    store.save({...store.data,favorites:next});
+    store.data.favorites=next;
+    return {favorites:next};
+  });
   handle('save-style',async (id,name,project,key,plate)=>{
     const theme=await pipeline.withScripts(themeById(id),project);
     return projects.saveStyle(name,project,key,plate,outputFont=>runWorker({
@@ -72,15 +93,24 @@ function installIpc({ipcMain,getWindow,dialog,shell,store,library,projects,resou
   handle('save-template',(name,project)=>projects.saveTemplate(name,project));
   handle('rename-template',(id,name)=>projects.renameTemplate(id,name));
   handle('delete-template',id=>projects.deleteTemplate(id));
-  handle('apply-template',async(ids,id)=>{await projects.applyTemplate(ids.map(themeById),id);return state();});
+  handle('apply-template',(ids,id)=>projects.applyTemplate(ids.map(themeById),id));
   handle('settings',input=>{
     store.update(data=>{
       if(typeof input.deviceId==='string')data.settings.deviceId=deviceById(input.deviceId).id;
       if(typeof input.outputDirectory==='string')data.settings.outputDirectory=input.outputDirectory;
       if(input.appearance&&typeof input.appearance==='object')data.settings.appearance=cleanAppearance(input.appearance);
+      if(input.cameras && typeof input.cameras==='object'){
+        const cameras={};
+        for(const device of devices){
+          const camera=input.cameras[device.id];
+          if(!validCamera(device,camera))continue;
+          cameras[device.id]={x:camera.x,ys:[...camera.ys],r:camera.r};
+        }
+        data.settings.cameras=cameras;
+      }
       if(input.timeVariationNotice===true)data.settings.timeVariationNotice=true;
     });
-    return state();
+    return {settings:store.data.settings,...(input.cameras?{devices:configuredDevices(store.data.settings)}:{})};
   });
   handle('choose-directory',async purpose=>{
     const selection=await dialog.showOpenDialog(getWindow(),{title:purpose==='output'?'选择导出位置':'添加壁纸目录',properties:['openDirectory','createDirectory']});
@@ -90,7 +120,7 @@ function installIpc({ipcMain,getWindow,dialog,shell,store,library,projects,resou
       if(purpose==='output')data.settings.outputDirectory=folder;
       else if(!data.settings.roots.includes(folder))data.settings.roots.push(folder);
     });
-    return purpose==='output'?state():scan();
+    return purpose==='output'?{settings:store.data.settings}:scan();
   });
   handle('remove-directory',folder=>{store.update(data=>{data.settings.roots=data.settings.roots.filter(item=>item!==folder);});return scan();});
   handle('import-decoration',async()=>{
@@ -110,13 +140,12 @@ function installIpc({ipcMain,getWindow,dialog,shell,store,library,projects,resou
     if(selection.canceled)return null;
     return kind==='audio-preview'?fileUrl(selection.filePaths[0]):selection.filePaths[0];
   });
-  handle('enqueue',async({ids})=>{
+  handle('enqueue',({ids})=>{
     const device=currentDevice(),{outputDirectory}=store.data.settings,inputs=[];
     for(const id of new Set(ids)){
       const theme=themeById(id);
       if(!theme.available)throw new Error(theme.reason);
-      const project=await projects.ensureClockFont(theme,await projects.forTheme(theme));
-      inputs.push({theme,project,device,outputDirectory,mode:await exportMode(theme,project)});
+      inputs.push({theme,saved:store.data.projects[id] ?? null,device,outputDirectory});
     }
     return queue.add(inputs);
   });

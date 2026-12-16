@@ -799,3 +799,72 @@ def test_scan_detects_effects_ignores_clock_and_survives_bad_scene(tmp_path):
     base["visible"]={"script":"// engine.timeOfDay\nreturn true;"}
     source.write_text(json.dumps(scene),encoding="utf8")
     assert bridge.scene_features(theme)==dict(time=[],xray=[])
+
+
+def test_feature_stream_and_early_detail_share_original_scene(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "scene.json"
+    scene = {"general": {"orthogonalprojection": {"width": 200, "height": 100}},
+             "objects": [{"id": 1, "name": "昼夜", "visible": {"value": True, "script": "return engine.timeOfDay > 0.5;"}}]}
+    source.write_text(json.dumps(scene), encoding="utf-8")
+    theme = {"id": "a", "type": "scene", "source": str(source)}
+    # 强制第一项跨过推送间隔，第二项随最终结果返回。
+    ticks = iter([0, .26, .26, .3])
+    with monkeypatch.context() as clock:
+        clock.setattr(bridge.time, "monotonic", lambda: next(ticks))
+        last = bridge.scan_features([theme, {**theme, "id": "b"}], stream=True)
+    progress = json.loads(capsys.readouterr().out)
+    assert progress == {"event": "progress", "features": {"a": last["b"]}}
+    assert set(last) == {"b"} and last["b"]["time"][0]["name"] == "昼夜"
+
+    read = bridge.converter.read_scene
+    calls = []
+
+    def counted(file):
+        calls.append(file)
+        return read(file)
+
+    monkeypatch.setattr(bridge.converter, "read_scene", counted)
+    detail = bridge.inspect_theme({"theme": theme, "detectFeatures": True})
+    assert calls == [source]
+    assert detail["scriptInput"]["scene"] == scene
+    assert detail["detectedFeatures"] == last["b"]
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_ambient_export_and_preview(tmp_path,enabled):
+    project=project_for()
+    project.update(showWidgets=False,widgets=[])
+    project["export"]["aon"]=enabled
+    config=bridge.config_for(project,{"width":976,"height":596,"safeLeft":296/976,"name":"测试"})
+    image=tmp_path/"source.png"
+    Image.new("RGB",(48,32),"cyan").save(image)
+    package,_=converter.convert(image,tmp_path/"output",config,no_clock=True)
+    with zipfile.ZipFile(package) as z:
+        assert json.loads(z.read("metadata.mrm"))["supportAon"] is enabled
+        root=ET.fromstring(z.read("manifest.xml"))
+        assert (root.find("./Group[@name='yc_idle']/DateTime") is not None) is enabled
+        assert (root.find("./ExternalCommands/Trigger[@action='enterAod']") is not None) is enabled
+        if enabled:
+            assert root.find("./Group[@name='yc_screen']/Button") is not None
+            assert root.find("./Group[@name='yc_idle']/DateTime").get("format")=="HH:mm"
+            assert root.find("./Group[@name='yc_idle']/Button") is None
+    assert json.loads((package.parent/"配置.json").read_text(encoding="utf-8"))["息屏时钟"] is enabled
+
+
+def test_ambient_video_guards_pause_and_time_selection():
+    config={**converter.DEFAULTS,"息屏时钟":True,"视频轻触":"pause","时制":"12","帧率":24}
+    layers=[dict(id=i,video=f"assets/{i}.mp4",asset="assets/poster.jpg",x=488,y=298,w=976,h=596,
+                 motion=1,rotation=0,time=[[0,i],[1440,i]]) for i in (0,1)]
+    tree=ET.fromstring(converter.make_manifest(976,596,layers,config))
+    assert tree.find("./Group[@name='yc_idle']/DateTime").get("format")=="hh:mm"
+    for action in ["enterAod","pause"]:
+        trigger=tree.find(f"ExternalCommands/Trigger[@action='{action}']")
+        assert trigger.find("FrameRateCommand").get("rate")=="0"
+        assert len(trigger.findall("VideoCommand[@command='pause']"))==2
+    for action in ["exitAod","resume"]:
+        trigger=tree.find(f"ExternalCommands/Trigger[@action='{action}']")
+        assert trigger.find("FrameRateCommand").get("rate")=="24"
+        assert len(trigger.findall("VideoCommand[@command='play']"))==2
+        assert all("gt(" in cmd.get("condition") for cmd in trigger.findall("VideoCommand[@command='play']"))
+    for play in tree.findall(".//VideoCommand[@command='play']"):
+        assert all(name in play.get("condition") for name in ("#yc_aod","#yc_suspended","#yc_paused"))

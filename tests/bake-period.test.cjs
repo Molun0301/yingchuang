@@ -114,6 +114,30 @@ test('阶跃换帧的非整数周期保留最短一圈，不能误选更整齐�
  }
 });
 
+test('逐帧区分整秒循环与静止图层，静止段复用读回缓冲',async()=>{
+ const chunk=source.slice(source.indexOf('async function bake('),source.indexOf('const RealDate'));
+ const compiled=ts.transpileModule(chunk,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+ for(const moving of [false,true]){
+  let time=0,now=0,meta,reused=0;
+  const control={time:0,getLayers:()=>[{id:1}],getLayerProps:()=>({}),setLayerProps(){},seek(at){time=at;}};
+  const matte={copy(){},destroy(){},frame(single,buffer){
+    if(buffer)reused++;
+    const pixels=buffer||new Uint8Array(24);
+    for(let i=0;i<24;i+=4)pixels.set([moving?Math.round(100+80*Math.sin(time*2*Math.PI)):0,0,0,255],i);
+    return pixels;
+  }};
+  const bake=vm.runInNewContext(compiled+';bake',{stage:{style:{}},lastRead:0,performance:{now:()=>now+=3000},
+    load:async()=>({pause(){},canvas:{width:6,height:1,getContext(){}}}),editorOf:()=>control,
+    bakeMatte:()=>matte,matte:{},bakeSignature,detectBakePeriod:async()=>1,
+    changedPixels:vm.runInNewContext(code+';changedPixels')});
+  await bake({layer:value=>{meta=value;},frame(){},done(){}},
+   {full:{width:6,height:1},sceneWidth:6,targets:[1],warmup:0,fps:15,frames:68,probeFrames:181,fade:8});
+  assert.equal(meta.count,moving?15:1);
+  assert.equal(meta.still,!moving);
+  if(!moving)assert.equal(reused,29);
+ }
+});
+
 test('小数周期细化后仍遵守半秒下限与复核时间范围',async()=>{
  assert.equal(await detect(time=>frame(time,.49)),.98);
  assert.equal(await detect(time=>frame(time,11.05)),null);

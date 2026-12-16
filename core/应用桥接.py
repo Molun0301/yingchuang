@@ -4,17 +4,19 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime
+from functools import lru_cache
 from hashlib import sha256
 from io import BytesIO
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shutil
 import struct
 import sys
 import tempfile
+import time
 import traceback
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -22,12 +24,12 @@ from PIL import Image, ImageChops, ImageOps
 from fontTools.ttLib import TTFont
 import 背屏转换 as converter
 import 背屏时钟 as clockwork
-from 场景动效 import ASSET_ERRORS, SceneAssets, atlas_frames, build_motion_scene, effects_for, finish_frame, source_text, sprite_settings
+from 场景动效 import ASSET_ERRORS, SceneAssets, engine_file, effect_json, atlas_frames, build_motion_scene, effects_for, finish_frame, source_text, sprite_settings
 
 if os.environ.get("YINGCHUANG_CORE"):
     converter.ROOT = Path(os.environ["YINGCHUANG_CORE"])
 
-CACHE_VERSION = 14
+CACHE_VERSION = 15
 ROLE_KEYS = dict(zip(clockwork.ROLES, ("week", "date", "time")))
 
 
@@ -89,11 +91,16 @@ class EditablePackage:
         return name in self.files or self.original.has(name) or self.builtin(name) is not None
 
     def builtin(self, name):
-        relative=converter.safe_name(name)
-        for root in self.engine_roots:
-            candidate=(root/relative).resolve()
-            if candidate.is_relative_to(root.resolve()) and candidate.is_file():return candidate
-        return None
+        return engine_file(self.engine_roots, PurePosixPath(converter.safe_name(name)))
+
+    def prefix(self, name, size):
+        if name not in self.files and isinstance(self.original,converter.Package) and self.original.has(name):
+            return self.original.read(name,limit=size)
+        file=self.asset_file(name)
+        if file is None:
+            return None
+        with file.open("rb") as stream:
+            return stream.read(size)
 
     def asset_file(self, name):
         if name in self.files:return self.files[name]
@@ -120,8 +127,8 @@ class EditablePackage:
         return json.loads(self.read(name))
 
 
-def loaded_scene(theme, project):
-    pkg, source_project, scene, width, height, properties = converter.read_scene(Path(theme["source"]))
+def loaded_scene(theme, project, source=None):
+    pkg, source_project, scene, width, height, properties = source or converter.read_scene(Path(theme["source"]))
     properties = deepcopy(properties)
     for key, value in project.get("properties", {}).items():
         if key in properties:
@@ -166,7 +173,10 @@ def raw_clock_ids(theme):
     source = Path(theme["source"])
     pkg = converter.Package(source) if source.suffix.lower() == ".pkg" else converter.SceneFolder(source)
     name = source.name if isinstance(pkg, converter.SceneFolder) else "scene.json"
-    objects = pkg.json(name).get("objects", [])
+    return scene_clock_ids(pkg.json(name).get("objects", []))
+
+
+def scene_clock_ids(objects):
     return [obj["id"] for obj in objects if isinstance(obj, dict) and "text" in obj
             and isinstance(converter.value(obj["text"], ""), str) and clockwork.clock_roles(obj, converter.value(obj["text"], ""))]
 
@@ -179,9 +189,9 @@ def adjustment_layer(obj, props):
     return image in {"models/util/fullscreenlayer.json", "models/util/projectlayer.json", "models/util/composelayer.json"} and bool(specs) and not any(kind == "clouds" for kind, _ in specs)
 
 
-def scene_features(theme):
+def scene_features(theme, source=None):
     """库扫描只读场景描述、材质与着色器，不执行脚本，不解码贴图。"""
-    pkg, _, scene, _, _, props = converter.read_scene(Path(theme["source"]))
+    pkg, _, scene, _, _, props = source or converter.read_scene(Path(theme["source"]))
     objects = scene["objects"]
     result = {"time": [], "xray": []}
     scenes = [obj for obj in objects if "text" not in obj]
@@ -259,12 +269,22 @@ def scene_features(theme):
     return result
 
 
-def scan_features(themes):
+def detect_features(theme, source=None):
+    try:
+        return scene_features(theme, source)
+    except (ValueError, TypeError, OSError, KeyError, AttributeError, IndexError, RecursionError, struct.error):
+        return {"unknown": True, "time": [], "xray": []}
+
+
+def scan_features(themes, stream=False):
     result = {}
+    last = time.monotonic()
     for theme in themes:
-        try:result[theme["id"]] = scene_features(theme)
-        except (ValueError, TypeError, OSError, KeyError, AttributeError, IndexError, RecursionError, struct.error):
-            result[theme["id"]] = {"unknown":True, "time":[], "xray":[]}
+        result[theme["id"]] = detect_features(theme)
+        if stream and time.monotonic() - last >= .25:
+            print(json.dumps({"event": "progress", "features": result}, ensure_ascii=False), flush=True)
+            result = {}
+            last = time.monotonic()
     return result
 
 
@@ -272,11 +292,21 @@ def daytime_layers(pkg, objects):
     assets = SceneAssets(pkg, None, converter.decode_tex)
     def resource(name):
         return pkg.read(name) if pkg.has(name) else assets.builtin(name)
+    @lru_cache(maxsize=256)
     def description(name):
         data = resource(name)
-        return json.loads(data.decode("utf-8-sig")) if data is not None else {}
+        return effect_json(data.decode("utf-8-sig")) if data is not None else {}
+    @lru_cache(maxsize=256)
     def shaders(material):
         return [entry["shader"] for entry in description(material).get("passes", []) if entry.get("shader")]
+    @lru_cache(maxsize=256)
+    def uses_daytime(name):
+        for suffix in (".frag", ".vert"):
+            data = resource("shaders/" + name + suffix)
+            if data is not None and b"g_Daytime" in data:
+                return True
+        return False
+
     result = []
     for obj in objects:
         names = []
@@ -287,12 +317,7 @@ def daytime_layers(pkg, objects):
             if not effect.get("file"):continue
             for entry in description(effect["file"]).get("passes", []):
                 if entry.get("material"):names.extend(shaders(entry["material"]))
-        found = False
-        for name in names:
-            for suffix in (".frag", ".vert"):
-                data = resource("shaders/" + name + suffix)
-                if data is not None and b"g_Daytime" in data:found = True
-        if found:result.append(obj["id"])
+        if any(uses_daytime(name) for name in names):result.append(obj["id"])
     return result
 
 
@@ -425,7 +450,8 @@ def inspect_theme(request):
                 "renderable": theme["type"] in {"image", "video"}, "fontIssue": "",
                 **({} if theme["type"] in {"image", "video"} else {"reason": recording_reason(theme)})}
     try:
-        pkg, _, scene, width, height, props = loaded_scene(theme, request.get("project", {}))
+        source = converter.read_scene(Path(theme["source"]))
+        pkg, _, scene, width, height, props = loaded_scene(theme, request.get("project", {}), source)
     except (ValueError,OSError) as exc:
         try: clock_ids = raw_clock_ids(theme)
         except (ValueError, OSError, KeyError): clock_ids = []
@@ -455,7 +481,7 @@ def inspect_theme(request):
     font_issue = "；".join(dict.fromkeys(record["提醒"] for _,record in selected.values() if record.get("提醒")))
     source_fonts = {ROLE_KEYS[role]: record["字体文件"] for role, (data, record) in selected.items() if data}
     source_colors = {ROLE_KEYS[role]: clockwork.ink_color({"文字颜色": "原主题"}, record) for role, (data, record) in selected.items() if data}
-    _,_,original,_,_,original_props=converter.read_scene(Path(theme["source"]))
+    _,_,original,_,_,original_props=source
     # 图层显示受哪项壁纸设置控制（如“时间选择”切换的时段图层）；按原始场景取，作品里的图层覆盖不影响
     controls = {str(obj["id"]): visible_property(obj) for obj in original["objects"]}
     layers = []
@@ -474,27 +500,29 @@ def inspect_theme(request):
                        "alpha": float(converter.value(obj.get("alpha"), 1)),
                        "fontsize": float(converter.value(obj.get("fontsize"), 32)),
                        "visibleProperty": controls.get(str(obj["id"]))})
-    clock_ids=[obj["id"] for obj in original["objects"] if "text" in obj and isinstance(converter.value(obj["text"],""),str)
-               and clockwork.clock_roles(obj,converter.value(obj["text"],""))]
-    return {"hasClock": has_clock, "fonts": fonts, "sourceFonts": source_fonts, "sourceColors": source_colors,
+    clock_ids=scene_clock_ids(original["objects"])
+    # 用户先于后台索引打开壁纸时，只识别这一张，复用已打开的原始场景。
+    features = {"detectedFeatures": detect_features(theme, source)} if request.get("detectFeatures") else {}
+    return {**features, "hasClock": has_clock, "fonts": fonts, "sourceFonts": source_fonts, "sourceColors": source_colors,
             "fontIssue": font_issue, "layers": layers, "sourceSize": [width,height], "renderable": True, "clockLayerIds": clock_ids,
             "adjustLayerIds":[obj["id"] for obj in scene["objects"] if adjustment_layer(obj,props)],
             "daytimeLayerIds":daytime_layers(pkg,scene["objects"]),
             "scriptInput":{"scene":original,"properties":original_props,"width":width,"height":height,"clockLayerIds":clock_ids}}
 
 
-def layer_plan(request):
+def layer_plan(request, source=None):
     """
     逐层渲染的规划：所有可见图层逐个单独渲染，保留逐层感应。
-    合成、投影、全屏层取下方已绘制的画面再处理：下方只有一个感应幅度相同的图层时（如只处理背景的模糊层），
+    合成、投影、全屏层取下方已绘制的画面再处理：下方所有图层感应幅度相同时（如只处理背景的模糊层），
     两者渲染成一层（members）；其余调色层交由查色表测量处理。
     varying 为随时段变化的对象，不参与合成。
     """
     theme = request["theme"]
-    pkg,_,scene,sw,sh,props = loaded_scene(theme,request.get("project",{}))
+    source = source or converter.read_scene(Path(theme["source"]))
+    pkg,_,scene,sw,sh,props = loaded_scene(theme,request.get("project",{}),source)
     worlds = converter.world_transforms(scene["objects"],props,sw,sh,[])
     assets = SceneAssets(pkg,None,converter.decode_tex)
-    clock_ids = set(raw_clock_ids(theme))
+    clock_ids = set(scene_clock_ids(source[2]["objects"]))
     varying = set(request.get("varying",[]))
     targets,hidden,unsupported,adjust,drawn = [],[],[],[],[]
     # 下方有背屏另行播放的视频时，渲染器取不到它的画面，不能合成。
@@ -511,10 +539,14 @@ def layer_plan(request):
                 if not any(kind=="clouds" for kind,_ in specs):
                     effects = sorted({kind for kind,_ in specs if kind not in {"color_grading"}})
                     motion = min(2.,max(.2,1+state["depth"]*.45))
-                    if effects and captured and len(targets)==1 and targets[0]["kind"]!="particle" and targets[0]["motion"]==motion and targets[0]["id"] not in varying:
-                        below = targets.pop()
-                        drawn.remove(below["id"]);drawn.append(obj["id"])
-                        targets.append({"id":obj["id"],"name":below["name"],"kind":"image","reason":"合成层","motion":motion,"members":[below["id"],*below.get("members",[])]})
+                    # 同深度的合成链整体采样，才能保留跨层模糊、折射和发光。已有独立调色、随机粒子、
+                    # 时段切换或原生视频时保持拆分，避免把其它图层也固定在某一时刻。
+                    if effects and captured and targets and not adjust and obj["id"] not in varying and all(
+                            t["kind"]!="particle" and t["motion"]==motion and t["id"] not in varying for t in targets):
+                        members=[member for target in targets for member in [*target.get("members",[]),target["id"]]]
+                        name=targets[0]["name"] if len(targets)==1 else name
+                        targets=[{"id":obj["id"],"name":name,"kind":"image","reason":"合成层","motion":motion,"members":members}]
+                        drawn=[obj["id"]]
                         continue
                     if adjustment_layer(obj,props):
                         adjust.append((obj["id"],"compose"));continue
@@ -531,7 +563,8 @@ def layer_plan(request):
                     passes = assets.json(model["material"])["passes"]
                     # 视频图层由背屏视频元素播放；背屏视频没有透明通道，带抠色、透明度效果的视频改为逐层渲染。
                     if passes and passes[0].get("textures") and assets.is_video(passes[0]["textures"][0]) \
-                            and not any(kind in {"colorkey","opacity"} for kind,_ in specs):
+                            and not any(kind in {"colorkey","opacity"} for kind,_ in specs) \
+                            and not (specs and request["project"].get("export",{}).get("quality")=="high"):
                         captured = False;drawn.append(obj["id"]);continue
                 kind = "image"
         elif isinstance(obj.get("particle"),str) and obj["particle"]:
@@ -579,6 +612,7 @@ def config_for(project, device):
               "画面调色": project.get("grade", clockwork.WIDGET_DATA["artDefaults"]["grade"]),
               "组件底板组": project.get("plateGroups", []), "装饰图层": project.get("decorations", []),
               "视频音量": max(0,min(1,float(project.get("properties",{}).get("__videoVolume",0)))),
+              "息屏时钟": project.get("export",{}).get("aon") is True,
               "视频循环": project.get("export",{}).get("videoLoop",True),
               "视频轻触": project.get("export",{}).get("videoTap","none"),
               "昼夜文字": project.get("textCycle") if project.get("textCycle",{}).get("enabled") else None,
@@ -1061,13 +1095,14 @@ def main():
         Path(request["scratchRoot"]).mkdir(parents=True,exist_ok=True)
     if operation == "script-input":
         _,_,scene,width,height,properties=loaded_scene(request["theme"],request["project"])
-        clock_ids=[obj["id"] for obj in scene["objects"] if "text" in obj and isinstance(converter.value(obj.get("text"),""),str) and clockwork.clock_roles(obj,converter.value(obj.get("text"),""))]
+        clock_ids=scene_clock_ids(scene["objects"])
         result={"scene":scene,"width":width,"height":height,"properties":properties,"clockLayerIds":clock_ids}
-    elif operation == "features": result = scan_features(request["themes"])
+    elif operation == "features": result = scan_features(request["themes"], request.get("stream", False))
     elif operation == "inspect": result = inspect_theme(request)
     elif operation == "layer-thumbnails": result = layer_thumbnails(request)
     elif operation == "layer-plans":
-        result = [layer_plan({**request,"theme":{**request["theme"],"resolvedScene":scene}}) for scene in request["scenes"]]
+        source = converter.read_scene(Path(request["theme"]["source"]))
+        result = [layer_plan({**request,"theme":{**request["theme"],"resolvedScene":scene}},source) for scene in request["scenes"]]
     elif operation == "fonts": result = list_fonts(request.get("folder"))
     elif operation == "ffmpeg":
         import imageio_ffmpeg

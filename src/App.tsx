@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useMemo, useEffect, useRef, useState } from 'react';
 import { Images, Heart, Package, Settings2, Search, X, Minus, Square, Check, Info, CloudFog, Droplets, Sun, Moon, SunMoon, LoaderCircle, FolderOpen } from 'lucide-react';
 import type { AppState, Theme } from './types';
 import { Editor } from './editor/Editor';
@@ -17,14 +17,14 @@ export function App() {
   const [editing, setEditing] = useState<Theme | null>(null), [hovered, setHovered] = useState(''), [count, setCount] = useState(0);
   const [toast, setToast] = useState<{ message: string; kind: ToastKind; key: number; action?: ToastAction } | null>(null), [initialError, setInitialError] = useState('');
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined), searchInput = useRef<HTMLInputElement>(null);
-  const appearance: Appearance = { ...defaultAppearance, ...state?.settings.appearance };
+  const appearance = useMemo(() => ({ ...defaultAppearance, ...state?.settings.appearance }), [state?.settings.appearance]);
   useApplyAppearance(appearance);
-  const notify = (message: string, kind: ToastKind = 'success', action?: ToastAction) => {
+  const notify = useCallback((message: string, kind: ToastKind = 'success', action?: ToastAction) => {
     setToast({ message: message.replace(/^Error invoking remote method '[^']+': Error: /, ''), kind, key: Date.now(), action });
     clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(null), action ? 6000 : 3400);
-  };
+  }, []);
   const updater = useUpdater(notify);
-  const merge = (value: Partial<AppState>) => setState(old => old ? { ...old, ...value } : old);
+  const merge = useCallback((value: Partial<AppState>) => setState(old => old ? { ...old, ...value } : old), []);
   const setAppearance = async (patch: Partial<Appearance>) => {
     const next = { ...appearance, ...patch };
     setState(old => old ? { ...old, settings: { ...old.settings, appearance: next } } : old);
@@ -35,7 +35,12 @@ export function App() {
     const queue = window.yingchuang.onQueue(items => setState(old => old ? { ...old, queue: items } : old));
     const builds = window.yingchuang.onBuilds(items => setState(old => old ? { ...old, builds: items } : old));
     const library = window.yingchuang.onLibrary(next => setState(old => old ? { ...next, queue: old.queue } : next));
-    return () => { queue(); builds(); library(); };
+    const features = window.yingchuang.onFeatures(({ revision, changes, done }) => setState(old => {
+      if (!old || old.revision !== revision) return old;
+      const themes = old.themes.map(theme => changes[theme.id] ? { ...theme, features: changes[theme.id] } : theme);
+      return { ...old, themes, analyzing: !done };
+    }));
+    return () => { queue(); builds(); library(); features(); };
   }, []);
   useEffect(() => {
     function key(event: KeyboardEvent) {
@@ -48,11 +53,11 @@ export function App() {
   if (!state) return <main className="launch-screen"><Ambient image="" enabled={false}/><Logo/><h1>映窗</h1>{initialError ? <p>{initialError}</p> : <LoaderCircle className="spin" size={20}/>}</main>;
   const libraryPage = page === 'library' || page === 'favorites';
   const active = state.queue.filter(i => i.status === 'running' || i.status === 'waiting').length;
-  const ambientImage = editing?.preview || state.themes.find(t => t.id === hovered)?.preview || state.themes.find(t => t.preview)?.preview || '';
+  const ambientImage = editing?.preview || hovered || state.themes.find(t => t.preview)?.preview || '';
   async function addDirectory() { const next = await window.yingchuang.chooseDirectory('library'); if (next) { setState(next); notify('已添加壁纸目录'); } }
   const schemeIcon = appearance.scheme === 'light' ? <Sun size={15}/> : appearance.scheme === 'dark' ? <Moon size={15}/> : <SunMoon size={15}/>;
   const schemeNext = { system: 'light', light: 'dark', dark: 'system' } as const, schemeName = { system: '跟随系统', light: '浅色', dark: '深色' };
-  const subtitle = libraryPage ? `${count} 张壁纸${search ? ` · 搜索“${search}”` : ''}` : page === 'builds' ? (active ? `${active} 张正在转换` : `${state.builds.length} 个成品`) : '';
+  const subtitle = libraryPage ? `${count} 张壁纸${search ? ` · 搜索“${search}”` : ''}${state.analyzing ? ' · 正在识别特效' : ''}` : page === 'builds' ? (active ? `${active} 张正在转换` : `${state.builds.length} 个成品`) : '';
   return <AppearanceContext.Provider value={appearance}><div className="app-shell">
     <Ambient image={ambientImage} enabled={appearance.ambient}/>
     <div className="window-drag-region"/>
@@ -77,7 +82,7 @@ export function App() {
           {page === 'builds' && <button className="button secondary" onClick={() => void window.yingchuang.openOutput()}><FolderOpen size={16}/>导出目录</button>}</div>
       </header>
       {libraryPage && <LibraryPage key={page} state={state} favorites={page === 'favorites'} search={search} appearance={appearance} setAppearance={patch => void setAppearance(patch)} merge={merge} setState={setState} notify={notify}
-        onEdit={setEditing} onHover={id => { setHovered(id); if (!editing) void window.yingchuang.prefetch(id); }} onAddDirectory={() => void addDirectory()} onShowBuilds={() => setPage('builds')} onCount={setCount}/>}
+        onEdit={setEditing} onHover={setHovered} onAddDirectory={() => void addDirectory()} onShowBuilds={() => setPage('builds')} onCount={setCount}/>}
       {page === 'builds' && <BuildsPage state={state} onState={merge} notify={notify} onBrowse={() => setPage('library')}/>}
       {page === 'settings' && <SettingsPage state={state} setState={setState} merge={merge} appearance={appearance} setAppearance={patch => void setAppearance(patch)} notify={notify} updater={updater} onAddDirectory={() => void addDirectory()}/>}
     </main>

@@ -4,7 +4,7 @@ const fs=require('node:fs/promises');
 const {createReadStream}=require('node:fs');
 const path=require('node:path');
 const aliases={bootstrap:'bootstrap',refresh:'refresh',detail:'detail',fonts:'fonts',capturePreview:'capture-preview',saveProject:'save-project',
-  livePatch:'live-patch',preview:'preview',previewMotion:'preview-motion',prefetch:'prefetch',clock:'clock',cancelPreview:'cancel-preview',
+  livePatch:'live-patch',preview:'preview',previewMotion:'preview-motion',clock:'clock',cancelPreview:'cancel-preview',
   layerThumbnails:'layer-thumbnails',favorite:'favorite',saveStyle:'save-style',deleteStyle:'delete-style',saveTemplate:'save-template',renameTemplate:'rename-template',
   deleteTemplate:'delete-template',applyTemplate:'apply-template',settings:'settings',chooseDirectory:'choose-directory',
   removeDirectory:'remove-directory',importDecoration:'import-decoration',chooseFile:'choose-file',enqueue:'enqueue',cancelQueue:'cancel-queue',clearQueue:'clear-queue',
@@ -12,7 +12,7 @@ const aliases={bootstrap:'bootstrap',refresh:'refresh',detail:'detail',fonts:'fo
   openTheme:'open-theme',openWorkshop:'open-workshop',windowControl:'window-control',updateCheck:'update-check',
   updateChangelog:'update-changelog',updateDownload:'update-download',updateCancel:'update-cancel',updateInstall:'update-install',
   updateSettings:'update-settings',openRelease:'open-release'};
-const subscriptions={onQueue:'queue-change',onLibrary:'library-change',onBuilds:'builds-change',
+const subscriptions={onQueue:'queue-change',onLibrary:'library-change',onFeatures:'library-features',onBuilds:'builds-change',
   onPreviewProgress:'preview-progress',onPreviewReady:'preview-ready',onUpdate:'update'};
 function start({port,handlers,roots,dist}){
   const clients=new Set();

@@ -5,19 +5,19 @@
     "series": "小米 17 系列",
     "width": 904,
     "height": 572,
-    "safeLeft": 0.327,
+    "safeLeft": 0.3274336283185841,
     "source": "https://antutu.com/doc/135320",
     "product": "https://www.mi.com/prod/xiaomi-17-pro",
     "camera": {
-      "x": 146,
+      "x": 146.5,
       "ys": [
-        146,
-        423
+        139.5,
+        432.5
       ],
-      "r": 128
+      "r": 134.5
     },
-    "cornerRadius": 81,
-    "cameraSource": "镜头圆心与半径取自小米官方预装背屏主题“涡核时轨”按机型制作的背景：17 Pro 用 Q200.mp4，Pro Max 用 P2.mp4（18 Pro Max 固件里是同一文件），18 Pro 用 hongkong/bg.mp4；去掉格纹后逐行拟合镜头圆盘左右边缘得到，残差约 2 像素（固件来自 dumps.tadiphone.dev 的 pandora、popsicle、hongkong、madrid）。四款机型的系统背屏挖孔配置 config_secondaryBuiltInDisplayCutout 都是左侧 296 像素，与镜头圆心左右对称；避让线 safeLeft 也取这 296 像素。官方主题注释的镜片半径：Pro Max 102，17 Pro / 18 Pro 98（https://github.com/wmqc97/maml-backscreen-theme-skill）。"
+    "cornerRadius": 97,
+    "cameraSource": "参考 MiBackscreen 的 pandora 圆环中心、预览镜头直径和面板圆角，非实机测量。系统避让线为左侧 296 像素。https://github.com/chuan2033/MiBackscreen/blob/HEAD/app/src/main/java/hook/HyperBackscreen/batteryring/BatteryRingGeometry.kt"
   },
   {
     "id": "xiaomi-17-pro-max",
@@ -25,19 +25,19 @@
     "series": "小米 17 系列",
     "width": 976,
     "height": 596,
-    "safeLeft": 0.303,
+    "safeLeft": 0.30327868852459017,
     "source": "https://antutu.com/doc/135320",
     "product": "https://www.mi.com/prod/xiaomi-17-pro-max",
     "camera": {
-      "x": 147,
+      "x": 148,
       "ys": [
         149,
         447
       ],
-      "r": 131
+      "r": 136
     },
-    "cornerRadius": 84,
-    "cameraSource": "镜头圆心与半径取自小米官方预装背屏主题“涡核时轨”按机型制作的背景：17 Pro 用 Q200.mp4，Pro Max 用 P2.mp4（18 Pro Max 固件里是同一文件），18 Pro 用 hongkong/bg.mp4；去掉格纹后逐行拟合镜头圆盘左右边缘得到，残差约 2 像素（固件来自 dumps.tadiphone.dev 的 pandora、popsicle、hongkong、madrid）。四款机型的系统背屏挖孔配置 config_secondaryBuiltInDisplayCutout 都是左侧 296 像素，与镜头圆心左右对称；避让线 safeLeft 也取这 296 像素。官方主题注释的镜片半径：Pro Max 102，17 Pro / 18 Pro 98（https://github.com/wmqc97/maml-backscreen-theme-skill）。"
+    "cornerRadius": 101,
+    "cameraSource": "参考 MiBackscreen 的 popsicle 圆环中心、预览镜头直径和面板圆角，非实机测量。系统避让线为左侧 296 像素。https://github.com/chuan2033/MiBackscreen/blob/HEAD/app/src/main/java/hook/HyperBackscreen/batteryring/BatteryRingGeometry.kt"
   },
   {
     "id": "xiaomi-18-pro",
@@ -45,7 +45,7 @@
     "series": "小米 18 系列",
     "width": 912,
     "height": 596,
-    "safeLeft": 0.325,
+    "safeLeft": 0.32456140350877194,
     "source": "https://finance.sina.cn/tech/2026-09-23/detail-inisvumx0993132.d.html",
     "product": "https://www.mi.com/prod/xiaomi-18-pro",
     "camera": {
@@ -65,7 +65,7 @@
     "series": "小米 18 系列",
     "width": 976,
     "height": 596,
-    "safeLeft": 0.303,
+    "safeLeft": 0.30327868852459017,
     "source": "https://finance.sina.cn/tech/2026-09-23/detail-inisvumx0993132.d.html",
     "product": "https://www.mi.com/prod/xiaomi-18-pro-max",
     "camera": {

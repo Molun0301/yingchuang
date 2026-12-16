@@ -16,7 +16,13 @@ export function ExportPanel({ data, project, update, device, mode, build }: Prop
   return <>
     <div className="inspector-section"><div className="section-title">画质</div>
       <Segmented glass={false} label="导出画质" value={settings.quality} onChange={quality => set({ quality })} options={(['compact', 'standard', 'high'] as const).map(value => ({ value, label: qualityNames[value] }))}/>
+      {mode==='native' && data.theme.type==='scene' && settings.quality==='high' &&
+        <p className="playback-hint">带特效的视频图层会按动画周期逐帧渲染。需要保留完整视频时可用标准画质。</p>}
       {build && <div className="estimate"><span>上次导出 · {qualityNames[build.quality]}</span><span>{(build.size / 1048576).toFixed(1)} MB · {when(build.createdAt)}</span></div>}
+    </div>
+    <div className="inspector-section">
+      <Toggle label="息屏时钟（AON）" checked={settings.aon} onChange={aon => set({ aon })}/>
+      <p className="playback-hint">系统进入背屏息屏显示时，暂停动态壁纸，只保留暗色时钟。是否常亮、显示多久由手机设置决定。</p>
     </div>
     {mode === 'native' && data.theme.type === 'scene' && <div className="inspector-section">
       <div className="section-title">图层动画</div>

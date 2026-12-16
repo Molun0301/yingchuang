@@ -3,6 +3,8 @@ const fs = require('node:fs/promises');
 const { watch } = require('node:fs');
 const { createHash } = require('node:crypto');
 const { readJson, discoverFolders } = require('./discovery.cjs');
+const { mapLimit } = require('./concurrency.cjs');
+const { createFeatureIndex } = require('./features.cjs');
 const { propertyDifferences } = require('./projects.cjs');
 
 const MISSING_PRESET = '需要先在 Steam 订阅原壁纸';
@@ -27,29 +29,59 @@ function normalizeProperties(project) {
   }).sort((a,b) => (a.order ?? a.index ?? 999) - (b.order ?? b.index ?? 999));
 }
 
-/** WE 按用户、壁纸路径存设置；同一创意工坊壁纸换过库目录后仍沿用这些值。 */
-function wallpaperValues(configs, folder, properties, workshop) {
-  const normalize = value => value.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/$/, '').toLowerCase();
-  const themePath = normalize(folder);
-  const values = Object.fromEntries(properties.filter(p => 'value' in p).map(p => [p.key, p.value]));
-  const keys = new Set(properties.map(p => p.key));
+const normalizePath = value => value.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/$/, '').toLowerCase();
+
+// 每份配置只遍历一次。保留跨用户、跨库的原始覆盖顺序。
+function indexSettings(configs) {
+  const paths = new Map(), workshops = new Map();
+  function add(map, key, item) {
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(item);
+  }
+  let order = 0;
   for (const config of configs) for (const user of Object.values(config)) {
     for (const [location, saved] of Object.entries(user.wproperties || {})) {
-      const normalized = normalize(location);
-      if (normalized !== themePath && !(workshop && (normalized + '/').includes(`/431960/${workshop}/`))) continue;
-      const table = Object.keys(saved).some(key => /^Monitor/i.test(key)) ? saved.Monitor0 ?? Object.values(saved)[0] : saved;
-      for (const [key, value] of Object.entries(table)) if (keys.has(key))
-        values[key] = value && typeof value === 'object' && 'value' in value ? value.value : value;
+      const normalized = normalizePath(location);
+      const item = { saved, order: order++ };
+      add(paths, normalized, item);
+      const id = normalized.match(/\/431960\/(\d+)(?:\/|$)/)?.[1];
+      if (id) add(workshops, id, item);
     }
+  }
+  return { paths, workshops };
+}
+
+function wallpaperValues(index, folder, properties, workshop) {
+  if (!properties.length) return {};
+  const values = Object.fromEntries(properties.filter(p => 'value' in p).map(p => [p.key, p.value]));
+  const local = index.paths.get(normalizePath(folder)) || [];
+  const matches = workshop ? [...new Set([...local, ...(index.workshops.get(workshop) || [])])].sort((a,b) => a.order-b.order) : local;
+  if (!matches.length) return values;
+  const keys = new Set(properties.map(p => p.key));
+  for (const { saved } of matches) {
+    const table = Object.keys(saved).some(key => /^Monitor/i.test(key)) ? saved.Monitor0 ?? Object.values(saved)[0] : saved;
+    for (const [key, value] of Object.entries(table)) if (keys.has(key))
+      values[key] = value && typeof value === 'object' && 'value' in value ? value.value : value;
   }
   return values;
 }
 
-async function readTheme(folder, workshopId, engineRoots) {
-  const project=await readJson(path.join(folder,'project.json'));
-  if(!project)return null;
-  const real=await fs.realpath(folder);
-  const modified=(await fs.stat(path.join(real,'project.json'))).mtimeMs;
+const stamp = stat => [stat.mtimeMs, stat.ctimeMs, stat.size].join(':');
+
+async function readTheme(folder, workshopId, engineRoots, previous, cache) {
+  const file = path.join(folder, 'project.json');
+  const stat = await fs.stat(file, { throwIfNoEntry: false });
+  if (!stat?.isFile()) return null;
+  const modified = stat.mtimeMs, projectStamp = stamp(stat);
+  let entryData = previous.get(file);
+  if (entryData?.stamp !== projectStamp) {
+    const project = await readJson(file);
+    if (!project) return null;
+    entryData = { stamp: projectStamp, project, properties: normalizeProperties(project) };
+  }
+  cache.set(file, entryData);
+  const { project, properties } = entryData;
+  const real = await fs.realpath(folder);
   const pathId=createHash('sha256').update(real).digest('hex').slice(0,20);
   const name=path.basename(folder);
   const base=project.dependency&&!project.type&&!project.file?String(project.dependency):'';
@@ -59,7 +91,7 @@ async function readTheme(folder, workshopId, engineRoots) {
     try{await fs.access(path.join(real,`preview.${ext}`));preview=path.join(real,`preview.${ext}`);break;}catch{}
   }
   const common={id:workshopId||pathId,pathId,workshopId,name,title:plainText(project.title)||name,
-    ownFolder:real,folder:real,preview,modified,author:plainText(project.author),engineRoots,project};
+    ownFolder:real,folder:real,preview,modified,projectStamp,author:plainText(project.author),engineRoots,project};
   if(base)return {...common,preset:{base,baseTitle:'',missing:true}};
 
   // 早期官方工程没有 type 字段，按入口文件判断类型。
@@ -69,20 +101,21 @@ async function readTheme(folder, workshopId, engineRoots) {
   const type=String(project.type||inferred).toLowerCase();
   const entry=project.file||'scene.pkg';
   const entries=type==='scene'&&entry!=='scene.pkg'?['scene.pkg',entry]:[entry];
-  const theme={...common,type,properties:normalizeProperties(project)};
+  const theme={...common,type,properties};
   for(const file of entries){
     const source=path.resolve(real,file);
     const stat=await fs.stat(source,{throwIfNoEntry:false});
-    if(stat?.isFile())return {...theme,source};
+    if(stat?.isFile())return {...theme,source,sourceStamp:stamp(stat)};
   }
   return {...theme,source:path.resolve(real,entry),missingFile:{entries,workshopId:workshopId||String(project.workshopid||'')}};
 }
 
-async function discover(extraRoots = []) {
+async function discover(extraRoots = [], previous = new Map(), cache = new Map()) {
   const {folders,roots,configs,engineRoots}=await discoverFolders(extraRoots);
+  const index=indexSettings(configs);
   const byPath=new Map();
-  for(const [folder,id] of folders){
-    const theme=await readTheme(folder,id,engineRoots);
+  const found = await mapLimit([...folders], 8, ([folder,id]) => readTheme(folder,id,engineRoots,previous,cache));
+  for(const theme of found){
     if(theme&&(!byPath.has(theme.ownFolder)||theme.workshopId))byPath.set(theme.ownFolder,theme);
   }
   const originals=new Map();
@@ -93,10 +126,11 @@ async function discover(extraRoots = []) {
       if(!original)return {...theme,type:'',available:false,reason:MISSING_PRESET,properties:[],propertyValues:{}};
       const settings=theme.project.preset||{};
       theme={...theme,type:original.type,source:original.source,folder:original.folder,project:original.project,missingFile:original.missingFile,
+        projectStamp:original.projectStamp,sourceStamp:original.sourceStamp,
         preview:theme.preview||original.preview,preset:{...theme.preset,baseTitle:original.title,missing:false},
         properties:original.properties.map(property=>Object.hasOwn(settings,property.key)?{...property,value:settings[property.key]}:property)};
     }
-    const propertyValues=wallpaperValues(configs,theme.ownFolder,theme.properties,theme.workshopId);
+    const propertyValues=wallpaperValues(index,theme.ownFolder,theme.properties,theme.workshopId);
     const reason=theme.missingFile?'缺少文件：'+theme.missingFile.entries.join(' 或 '):
       theme.type==='application'&&process.platform!=='win32'?WINDOWS_ONLY:'';
     return {...theme,propertyValues,available:!reason,...(reason?{reason}:{})};
@@ -107,28 +141,40 @@ async function discover(extraRoots = []) {
 
 function migrateThemeIds(data, themes) {
   let changed=false;
+  const favorites=new Map(data.favorites.map((id,index)=>[id,index]));
+  const builds=new Map();
+  for(const record of data.builds){
+    if(!builds.has(record.themeId))builds.set(record.themeId,[]);
+    builds.get(record.themeId).push(record);
+  }
   for(const {id,pathId} of themes){
     if(id===pathId)continue;
-    const favorite=data.favorites.indexOf(pathId);
-    if(favorite!==-1&&!data.favorites.includes(id)){data.favorites[favorite]=id;changed=true;}
+    const favorite=favorites.get(pathId);
+    if(favorite!==undefined&&!favorites.has(id)){
+      data.favorites[favorite]=id;favorites.delete(pathId);favorites.set(id,favorite);changed=true;
+    }
     if(Object.hasOwn(data.projects,pathId)&&!Object.hasOwn(data.projects,id)){
       data.projects[id]=data.projects[pathId];delete data.projects[pathId];changed=true;
     }
-    const devices=new Set(data.builds.filter(record=>record.themeId===id).map(record=>record.deviceId));
-    for(const record of data.builds){
-      if(record.themeId!==pathId||devices.has(record.deviceId))continue;
-      record.themeId=id;devices.add(record.deviceId);changed=true;
+    if(!builds.has(pathId))continue;
+    const current=builds.get(id)||[], devices=new Set(current.map(record=>record.deviceId));
+    for(const record of builds.get(pathId)){
+      if(devices.has(record.deviceId))continue;
+      record.themeId=id;devices.add(record.deviceId);current.push(record);changed=true;
     }
+    builds.set(id,current);
   }
   return changed;
 }
 
 function fullAvailable(theme) { return theme.available&&FULL_TYPES.has(theme.type); }
 
-function createLibrary({store,resources,runWorker,onScan,onChange}) {
+function createLibrary({store,resources,runWorker,onScan,onChange,onFeatures=()=>{}}) {
   const {fileUrl,liveRoot}=resources;
   const watchers=new Map();
-  let current={themes:[],roots:[]},scanned=false,closed=false,timer,scanning=Promise.resolve();
+  const features=runWorker && createFeatureIndex({directory:path.dirname(store.file),runWorker,onFeatures});
+  let current={themes:[],roots:[],revision:0,analyzing:false}, byId=new Map(), projects=new Map();
+  let scanned=false,closed=false,timer,scanning=Promise.resolve(),queued;
 
   function publicTheme(theme) {
     const {id,title,type,preview,author,workshopId,modified,available,reason,missingFile,preset,properties}=theme;
@@ -141,7 +187,7 @@ function createLibrary({store,resources,runWorker,onScan,onChange}) {
       file:project.file||path.basename(theme.source),pkg:path.basename(theme.source).toLowerCase()==='scene.pkg',project};
   }
   function themeById(id) {
-    const theme=current.themes.find(item=>item.id===id);
+    const theme=byId.get(id);
     if(!theme)throw new Error('壁纸已移走，请刷新壁纸库。');
     return theme;
   }
@@ -162,25 +208,18 @@ function createLibrary({store,resources,runWorker,onScan,onChange}) {
     }
   }
 
-  function scan() {
-    const task=scanning.then(async()=>{
+  function scan(force=false) {
+    if(queued){ queued.force ||= force; return queued.task; }
+    const request=queued={force};
+    const task=request.task=scanning.then(async()=>{
+      queued=undefined;
       if(closed)return;
-      const result=await discover(store.data.settings.roots);
+      const cache=new Map();
+      const [result]=await Promise.all([discover(store.data.settings.roots,projects,cache),features?.ready]);
       if(closed)return;
       let changed=migrateThemeIds(store.data,result.themes);
       const unique=new Map();
       for(const theme of result.themes)if(!unique.has(theme.id))unique.set(theme.id,theme);
-      // 一次批量读取工程描述。损坏的场景或不可用的转换进程不应阻塞壁纸库。
-      if(runWorker){
-        const scenes=[...unique.values()].filter(t=>t.available&&t.type==='scene');
-        if(scenes.length){
-          try{
-            const features=await runWorker({operation:'features',themes:scenes.map(({id,source,engineRoots})=>({id,source,engineRoots}))});
-            for(const theme of scenes)theme.features=features[theme.id];
-          }catch(error){if(!closed)console.warn('读取壁纸特效失败',error.message);}
-          if(closed)return;
-        }
-      }
       // v1 草稿存的是整张属性表，只在迁移后的首次有效扫描整理差异。
       for(const theme of unique.values()){
         const saved=store.data.projects[theme.id];
@@ -190,7 +229,10 @@ function createLibrary({store,resources,runWorker,onScan,onChange}) {
         changed=true;
       }
       if(changed)store.save();
-      current={roots:result.roots,themes:[...unique.values()]};scanned=true;
+      projects=cache;byId=unique;
+      current={roots:result.roots,themes:[...unique.values()],revision:current.revision+1,analyzing:false};
+      features?.start(current,request.force);
+      scanned=true;
       onScan();
       watchRoots(current.roots);
     });
@@ -202,6 +244,7 @@ function createLibrary({store,resources,runWorker,onScan,onChange}) {
     closed=true;clearTimeout(timer);
     for(const watcher of watchers.values())watcher.close();
     watchers.clear();
+    return features?.close();
   }
   return {themeById,publicTheme,liveTheme,scan,close,get current(){return current;},get scanned(){return scanned;}};
 }
